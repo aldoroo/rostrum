@@ -1,11 +1,16 @@
 /* What shows where the camera is, the map of the whole table, the projection of the open tab and the carriage on the rail */
 import {loosen} from './object.js';
 import {ZONE_GAP} from './table.js';
-import {esc} from './util.js';
+import {esc, isTyping, targetOf} from './util.js';
 
 const TAB_MAP_WIDTH = 300;
 const MAP_SCALE = 10;
-const HOVER_MS = 150;
+// outlines of the tab come at once, the real copy comes when the pointer stays this long
+const HOVER_MS = 120;
+const CLEAR_MS = 220;
+const LEAVE_MS = 260;
+// the left edge of the frame brings the map of the tab whatever lies there
+const EDGE = 16;
 // past this many elements a real copy of the tab costs a visible pause, the projection shows outlines
 const COPY_MOST = 4000;
 
@@ -69,6 +74,7 @@ export class Maps {
   stop() {
     clearTimeout(this.coming);
     clearTimeout(this.clearing);
+    clearTimeout(this.leaving);
     delete document.documentElement.dataset.rostrumNoTableMap;
     delete document.documentElement.dataset.rostrumNoTabMap;
     this.host.remove();
@@ -148,17 +154,63 @@ export class Maps {
     mark.style.transform = `translate(${left}px,0) scaleX(${w / 100})`;
   }
 
-  /* The projection of the open tab is a scaled down copy of it, built only while the pointer is over its place
+  /* The projection of the open tab is a scaled down copy of it, built only while it is shown
+     It comes up when the pointer gets to the free margin at the left of the frame, and the key M keeps it up
      Pressing or dragging on it takes the camera there, a click on an object brings that object to the top of the frame */
   refresh(items) {
     this.items = items;
-    if (this.host.classList.contains('rostrum-shown') && !this.host.classList.contains('rostrum-held') && performance.now() - this.built > 1000) this.build();
+    if (this.host.classList.contains('rostrum-shown') && !this.host.classList.contains('rostrum-held') && !this.rostrum.flight && performance.now() - this.built > 1000) this.build();
   }
 
-  build() {
+  /* no element waits in the margin, so whatever lies there stays pressable */
+  inMargin(e) {
+    const {rostrum, host} = this, {options, camera, popups} = rostrum, t = targetOf(e);
+    if (e.clientX > Math.max(EDGE, camera.left - 8) || !t.closest || e.clientY < host.getBoundingClientRect().top) return false;
+    if (t.closest(`${options.handIgnore},${popups.selector},dialog`) || (options.rail && options.rail.contains(t))) return false;
+    return e.clientX <= EDGE || !t.closest('.rostrum-on-table');
+  }
+
+  trackPointer(e) {
+    const {rostrum, host} = this;
+    if (e.pointerType === 'touch' || e.buttons || rostrum.carry.active || rostrum.input.handBusy) return;
+    const shown = host.classList.contains('rostrum-shown'), r = shown ? host.getBoundingClientRect() : null;
+    if (this.inMargin(e) || (r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) this.showTabMap();
+    // a pointer crossing over to the map on a straight line leaves the margin for a moment
+    else if (shown && !this.held && !this.leaving) this.leaving = setTimeout(() => this.hideTabMap(), LEAVE_MS);
+  }
+
+  showTabMap() {
+    const {host} = this;
+    clearTimeout(this.clearing);
+    clearTimeout(this.leaving);
+    this.leaving = 0;
+    if (host.classList.contains('rostrum-shown') || getComputedStyle(host).display === 'none') return;
+    if (!host.firstChild) this.build(true);
+    host.classList.add('rostrum-shown');
+    clearTimeout(this.coming);
+    // a pointer on its way somewhere else does not pay for a copy of the tab
+    if (this.outlinesOnly) this.coming = setTimeout(() => this.build(), HOVER_MS);
+  }
+
+  hideTabMap() {
+    const {host} = this;
+    clearTimeout(this.leaving);
+    this.leaving = 0;
+    clearTimeout(this.coming);
+    host.classList.remove('rostrum-shown');
+    clearTimeout(this.clearing);
+    this.clearing = setTimeout(() => {
+      host.replaceChildren();
+      host.style.width = '';
+      host.style.height = '';
+    }, CLEAR_MS);
+  }
+
+  build(outlines = false) {
     const {rostrum} = this, section = rostrum.section;
     if (!section || !rostrum.reach) return;
     this.built = performance.now();
+    this.outlinesOnly = outlines;
     const {reach} = rostrum, width = reach.x1 - reach.x0, height = Math.max(reach.y1 - reach.y0, section.offsetHeight, 400);
     const scale = Math.min(TAB_MAP_WIDTH / width, (innerHeight - 170) / height);
     this.scale = scale;
@@ -167,7 +219,7 @@ export class Maps {
     copy.className = 'rostrum-tab-copy';
     copy.inert = true;
     copy.style.cssText = `width:${width}px;height:${height}px;transform:translate(${-reach.x0 * scale}px,${-reach.y0 * scale}px) scale(${scale})`;
-    if (section.getElementsByTagName('*').length > COPY_MOST) {
+    if (outlines || section.getElementsByTagName('*').length > COPY_MOST) {
       for (const item of this.items) {
         const at = rostrum.objectOf(item).world, box = document.createElement('div');
         box.className = 'rostrum-on-table';
@@ -203,25 +255,18 @@ export class Maps {
       const zone = rostrum.zoneOf(rostrum.tab);
       rostrum.camera.moveTo(zone.x + p.x, zone.y + p.y);
     };
-    host.addEventListener('pointerenter', () => {
-      clearTimeout(this.clearing);
-      if (host.classList.contains('rostrum-shown')) return;
-      // a pointer on its way somewhere else does not pay for a copy of the tab
-      this.coming = setTimeout(() => {
-        this.build();
-        host.classList.add('rostrum-shown');
-      }, HOVER_MS);
+    rostrum.listen(window, 'pointermove', e => {
+      if (!press) this.trackPointer(e);
     });
-    host.addEventListener('pointerleave', () => {
-      clearTimeout(this.coming);
-      if (press) return;
-      host.classList.remove('rostrum-shown');
-      this.clearing = setTimeout(() => {
-        if (host.classList.contains('rostrum-shown')) return;
-        host.replaceChildren();
-        host.style.width = '';
-        host.style.height = '';
-      }, 220);
+    rostrum.listen(document.documentElement, 'pointerleave', () => {
+      if (!press && !this.held && host.classList.contains('rostrum-shown')) this.hideTabMap();
+    });
+    rostrum.listen(window, 'keydown', e => {
+      const t = targetOf(e), asked = e.code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !isTyping(t) && !(t.closest && t.closest('[data-rostrum-hands-off]'));
+      if (!asked && !(e.key === 'Escape' && this.held)) return;
+      this.held = asked && !this.held;
+      if (this.held) this.showTabMap();
+      else this.hideTabMap();
     });
     host.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
@@ -242,7 +287,7 @@ export class Maps {
       host.classList.remove('rostrum-held');
       const r = host.getBoundingClientRect(), inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
       if (!inside) {
-        host.dispatchEvent(new PointerEvent('pointerleave'));
+        if (!this.held) this.hideTabMap();
         return;
       }
       if (moved) return;

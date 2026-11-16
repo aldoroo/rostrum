@@ -25,6 +25,8 @@ export class Tray {
     document.body.append(this.notch, this.drawer);
     this.open = null;
     this.under = null;
+    // те, що мало фокус, коли меню відкрили з клавіатури, дістає фокус назад, коли меню закривається
+    this.opener = null;
     this.frame = 0;
     this.idle = 0;
     this.leaveTimer = 0;
@@ -39,12 +41,23 @@ export class Tray {
   }
 
   listen() {
-    this.notch.addEventListener('click', () => {
+    this.notch.addEventListener('click', e => {
       if (!this.under) return;
       if (this.open === this.under) this.close();
-      else this.show(this.under);
+      else {
+        this.show(this.under);
+        if (e.detail === 0) this.enter(this.notch);
+      }
     });
     this.drawer.addEventListener('click', e => this.act(e));
+    // стрілки ходять рядками меню, камера стоїть
+    this.drawer.addEventListener('keydown', e => {
+      const items = [...this.drawer.querySelectorAll('button')], at = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
+      const next = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1}[e.key];
+      if (next === undefined || !items.length) return;
+      e.preventDefault();
+      items[(next + items.length) % items.length].focus();
+    });
     this.rostrum.listen(window, 'pointermove', e => {
       if (!this.rostrum.carry.active && !this.rostrum.input.handBusy && !e.buttons) this.track(e);
     });
@@ -70,7 +83,9 @@ export class Tray {
         const inside = document.activeElement && document.activeElement.closest('.rostrum-on-table');
         if (inside && this.rostrum.frame.contains(inside) && this.rostrum.keyOf(inside)) {
           e.preventDefault();
+          const opener = document.activeElement;
           this.show(this.rostrum.objectOf(inside));
+          this.enter(opener);
         }
       }
     });
@@ -78,7 +93,8 @@ export class Tray {
 
   placeOf(el) {
     const r = el.getBoundingClientRect();
-    return {left: Math.round(Math.min(r.right, innerWidth - this.notch.offsetWidth)), top: Math.round(Math.max(r.top + 10, Math.min(64, r.bottom - 54)))};
+    // an object that went up under the plate of the tab has its button below the plate
+    return {left: Math.round(Math.min(r.right, innerWidth - this.notch.offsetWidth)), top: Math.round(Math.max(r.top + 10, Math.min(this.rostrum.headroom(el), r.bottom - 54)))};
   }
 
   tick() {
@@ -117,11 +133,22 @@ export class Tray {
 
   /* the place of the menu lies across the top of the right rim, a little inside the object and a little outside it */
   placeUnder(e) {
-    if (targetOf(e).closest(CONTROLS)) return null;
-    const probe = document.elementFromPoint(e.clientX - 14, e.clientY), el = probe && probe.closest('.rostrum-on-table');
+    if (targetOf(e).closest(`${CONTROLS},#rostrumTabMap`)) return null;
+    const el = this.objectAt(e.clientX - 14, e.clientY);
     if (!el || !this.rostrum.frame.contains(el) || !this.rostrum.keyOf(el)) return null;
     const {left, top} = this.placeOf(el);
     return e.clientX >= left - 14 && e.clientX <= left + 14 && e.clientY >= top - 6 && e.clientY <= top + 50 ? el : null;
+  }
+
+  /* the top object at a point, a map or a band waiting unseen over the table does not hide it and what came up over the table does */
+  objectAt(x, y) {
+    const over = `dialog,${this.rostrum.popups.selector}`;
+    for (const found of document.elementsFromPoint(x, y)) {
+      if (found.closest(over)) return null;
+      const el = found.closest('.rostrum-on-table');
+      if (el) return el;
+    }
+    return null;
   }
 
   track(e) {
@@ -156,19 +183,48 @@ export class Tray {
     if (reading && reading.dataset.key === key && !!body.querySelector('[data-act="reset"]') === resettable) {
       if (reading.textContent !== size) reading.textContent = size;
       this.run();
-      body.querySelector('[data-act="scale-reset"]').textContent = `${Math.round(z * 100)}%`;
+      const reset = body.querySelector('[data-act="scale-reset"]');
+      reset.textContent = `${Math.round(z * 100)}%`;
+      reset.setAttribute('aria-label', `${Math.round(z * 100)}% · ${strings.scaleReset}`);
       return;
     }
     const row = (act, label, pressed) => `<button type="button" data-act="${act}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${esc(label)}</button>`;
-    const {workbench} = rostrum, title = object.title;
+    const {workbench} = rostrum, title = object.title, focused = this.focusedAct();
     body.innerHTML = `<div class="rostrum-tray-head">${title ? `<b>${esc(title)}</b>` : ''}<span class="rostrum-tray-size" data-key="${esc(key)}">${size}</span></div>` +
       row('move', strings.move) + row('size', strings.resize) +
       row('pin', pinned ? strings.unpin : strings.pin, pinned) +
       (rostrum.isDock(object.el) && !pinned && !object.spot ? row('along', object.goesAlong ? strings.dockOff : strings.dockOn, object.goesAlong) : '') +
-      `<div class="rostrum-tray-scale"><span>${esc(strings.scale)}</span><button type="button" data-act="smaller" aria-label="${esc(strings.smaller)}">−</button><button type="button" data-act="scale-reset" aria-label="${esc(strings.scaleReset)}">${Math.round(z * 100)}%</button><button type="button" data-act="larger" aria-label="${esc(strings.larger)}">+</button></div>` +
+      `<div class="rostrum-tray-scale"><span>${esc(strings.scale)}</span><button type="button" data-act="smaller" aria-label="${esc(strings.smaller)}">−</button><button type="button" data-act="scale-reset" aria-label="${Math.round(z * 100)}% · ${esc(strings.scaleReset)}">${Math.round(z * 100)}%</button><button type="button" data-act="larger" aria-label="${esc(strings.larger)}">+</button></div>` +
       (workbench ? row('bench', workbench.holds(object) ? strings.fromBench : strings.toBench) : '') +
       rostrum.options.objectActions.filter(item => !item.when || item.when(object)).map(item => row(`custom:${item.id}`, item.label)).join('') +
       (resettable ? row('reset', strings.resetObject) : '');
+    this.refocus(focused);
+  }
+
+  /* дія рядка меню, на якому фокус, щоб після перебудови рядків повернути фокус туди ж */
+  focusedAct() {
+    const el = /** @type {HTMLElement | null} */ (document.activeElement);
+    return el && this.drawer.contains(el) ? el.dataset.act || null : null;
+  }
+
+  refocus(act) {
+    if (!act) return;
+    const again = /** @type {HTMLElement | null} */ (this.drawer.querySelector(`[data-act="${CSS.escape(act)}"]`));
+    (again || /** @type {HTMLElement | null} */ (this.drawer.querySelector('button')))?.focus({preventScroll: true});
+  }
+
+  /* рядки зі зміненими словами будуються заново, фокус лишається на тому самому рядку */
+  rebuild() {
+    const act = this.focusedAct();
+    this.drawer.firstElementChild.innerHTML = '';
+    this.render();
+    this.refocus(act);
+  }
+
+  /* відкрите з клавіатури меню бере фокус на перший рядок і повертає його туди, звідки відкрили */
+  enter(opener) {
+    this.opener = opener;
+    /** @type {HTMLElement | null} */ (this.drawer.querySelector('button'))?.focus({preventScroll: true});
   }
 
   refresh(object) {
@@ -193,11 +249,14 @@ export class Tray {
 
   close() {
     if (!this.open) return;
+    const inside = this.drawer.contains(document.activeElement), opener = this.opener;
+    this.opener = null;
     this.open.setMenuOpen(false);
     this.open = null;
     this.notch.setAttribute('aria-expanded', 'false');
     this.rostrum.focus.close(this.drawer);
     this.drawer.hidden = true;
+    if (inside && opener && opener.isConnected) opener.focus({preventScroll: true});
   }
 
   forget() {
@@ -228,19 +287,19 @@ export class Tray {
       object.togglePin();
       if (!reducedMotion()) object.el.animate([{filter: 'brightness(1.9)'}, {filter: 'brightness(1)'}], {duration: 520, easing: 'ease-out'});
       // the words of the row change under the same object, so the rows are built again
-      this.drawer.firstElementChild.innerHTML = '';
-      this.render();
+      this.rebuild();
       return;
     }
     if (act === 'along') {
       object.toggleAlong();
-      this.drawer.firstElementChild.innerHTML = '';
-      this.render();
+      this.rebuild();
       return;
     }
     this.closeAll();
-    if (act === 'move') rostrum.carry.startMove(object, e.clientX, e.clientY);
-    else if (act === 'size') rostrum.carry.startSize(object, e.clientX, e.clientY);
+    // рядок, натиснутий з клавіатури, несе об'єкт стрілками
+    const keys = e.detail === 0;
+    if (act === 'move') rostrum.carry.startMove(object, e.clientX, e.clientY, keys);
+    else if (act === 'size') rostrum.carry.startSize(object, e.clientX, e.clientY, keys);
     else if (act === 'bench') rostrum.workbench.toggle(object);
     else if (act === 'reset') object.reset();
     else if (act.startsWith('custom:')) {

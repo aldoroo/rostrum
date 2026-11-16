@@ -11,6 +11,13 @@ const FIGURE_OVER_RIM = 20;
 export const LEAST_SCALE = 0.5;
 export const MOST_SCALE = 2;
 export const SLIDE_MS = 340;
+// outline and contents slide by one curve, fast at first and slow at the end
+// the contents start this much later, so the outline leads
+export const SLIDE_EASE = t => 1 - (1 - t) ** 3;
+const SLIDE_CURVE = 'cubic-bezier(.33,1,.68,1)';
+const CONTENTS_AFTER_MS = 70;
+// the new part of an object that grew shows at once and its outline comes down after it in this share of the time
+export const GROW_SHARE = 0.35;
 
 /* clears the temporary state of an element when it goes to a workbench, into a copy or back to its place */
 export function loosen(el) {
@@ -231,7 +238,7 @@ export class RostrumObject {
 
   /* A tab lays its objects out in passes, each pass only writes or only reads, so the browser lays the page out once per pass
      This first pass writes what depends on no measurement */
-  write({lane, span}, lanes) {
+  write({lane, span, row}, lanes) {
     const {el} = this, key = this.key, spot = key && this.spot, size = key && this.size, pin = key && this.pin;
     el.classList.add('rostrum-on-table');
     el.classList.toggle('rostrum-pinned', !!pin);
@@ -257,7 +264,7 @@ export class RostrumObject {
       el.style.height = height;
       el.style.overflowY = height ? 'auto' : '';
     }
-    return {lane, columns, z, spot, free};
+    return {lane, row, columns, z, spot, free};
   }
 
   /* true when a popup or its blur stands over the object, those reach past its edge without being its content */
@@ -294,7 +301,7 @@ export class RostrumObject {
       // sideways a finger scrolls what is wider than the object, down it still moves the camera
       el.style.touchAction = state.wide ? 'pan-x' : '';
     }
-    const slotH = spot ? spot.h : h, slot = lanes.take(state.lane, columns, slotH);
+    const slotH = spot ? spot.h : h, slot = lanes.take(state.lane, columns, slotH, state.row);
     const x = spot ? spot.x : slot.x, y = spot ? spot.y : slot.y, left = `${x / z}px`, top = `${y / z}px`;
     if (el.style.left !== left) el.style.left = left;
     if (el.style.top !== top) el.style.top = top;
@@ -308,11 +315,11 @@ export class RostrumObject {
     const was = this.placedAt, {el} = this;
     this.placedAt = {x, y, h};
     if (!was || placedByHand || was.x !== x || (was.y === y && was.h === h) || el.matches('.rostrum-docked,.rostrum-pinned,.rostrum-lifted') || !this.rostrum.fx.struck(el)) return;
-    const dy = was.y - y;
-    this.slide = {dy, dh: was.h - h, at: performance.now()};
-    if (dy && el.animate && !reducedMotion()) {
-      el.animate([{transform: `translateY(${dy / this.zoom}px)`}, {transform: 'translateY(0)'}], {duration: SLIDE_MS, easing: 'cubic-bezier(.2,.8,.2,1)'});
-    }
+    const dy = was.y - y, dh = was.h - h;
+    this.slide = {dy, dh, at: performance.now()};
+    if (!el.animate || reducedMotion()) return;
+    const timing = {duration: SLIDE_MS, easing: SLIDE_CURVE, delay: CONTENTS_AFTER_MS, fill: /** @type {FillMode} */ ('backwards')};
+    if (dy) el.animate([{transform: `translateY(${dy / this.zoom}px)`}, {transform: 'translateY(0)'}], timing);
   }
 
   /* held to the lens it stands at its place in the frame at any height of the camera */

@@ -1,8 +1,10 @@
 /* A row selection written as a text query and saved under a name
    Words come from the site's vocabulary, anything unknown makes the whole query unknown
    SelectionLine shows the active words, a query field and the saved selections */
+import {esc} from './util.js';
 
 const WIPE_MS = 320;
+let selectionIds = 0;
 
 /* @param vocabulary {filters: [{id, word, without, names: [...]}], negatives: [...], fillers: [...], tags: [names], units: {minute: [names], ...}, subject: regex of a single thing the query is about}
    @returns {filters: {id: 'include' | 'exclude'}, tags: [...], tagsExclude, subject, period: '-7 d' or ''} or {unknown: [...]} */
@@ -71,9 +73,11 @@ export class SelectionLine {
     this.wiping = false;
     this.wipeTimer = 0;
     host.classList.add('rostrum-selection');
-    host.innerHTML = `<div class="rostrum-selection-line"><span class="rostrum-selection-words"></span><input class="rostrum-selection-query" autocomplete="off" spellcheck="false" placeholder="${options.placeholder}"><button type="button" class="rostrum-selection-open" aria-expanded="false"></button></div>` +
-      '<div class="rostrum-selection-panel" data-rostrum-popup data-rostrum-hands-off data-rostrum-sharp=".rostrum-selection-line" hidden><div class="rostrum-selection-said"></div><div class="rostrum-selection-list"></div>' +
-      `<button type="button" class="rostrum-selection-save">${options.labels.save}</button><input class="rostrum-selection-name" autocomplete="off" spellcheck="false" placeholder="${options.labels.name}" hidden></div>`;
+    // поля названі тими самими словами, що й їхні підказки, а розбір запиту описує поле запиту
+    const said = `rostrumSaid${++selectionIds}`;
+    host.innerHTML = `<div class="rostrum-selection-line"><span class="rostrum-selection-words"></span><input class="rostrum-selection-query" autocomplete="off" spellcheck="false" placeholder="${esc(options.placeholder)}" aria-label="${esc(options.placeholder)}" aria-describedby="${said}"><button type="button" class="rostrum-selection-open" aria-expanded="false"></button></div>` +
+      `<div class="rostrum-selection-panel" data-rostrum-popup data-rostrum-hands-off data-rostrum-sharp=".rostrum-selection-line" hidden><div class="rostrum-selection-said" id="${said}"></div><div class="rostrum-selection-list"></div>` +
+      `<button type="button" class="rostrum-selection-save">${esc(options.labels.save)}</button><input class="rostrum-selection-name" autocomplete="off" spellcheck="false" placeholder="${esc(options.labels.name)}" aria-label="${esc(options.labels.name)}" hidden></div>`;
     /** @type {any} */
     const $ = selector => host.querySelector(selector);
     /** @type {any} */
@@ -166,8 +170,15 @@ export class SelectionLine {
 
   say() {
     const said = this.options.say(this.query.value);
-    this.query.classList.toggle('rostrum-selection-bad', said === null);
+    this.bad(said === null);
     this.said.textContent = said === null ? '' : said;
+  }
+
+  /* нерозібраний запит позначений рамкою і для читача екрана */
+  bad(on) {
+    this.query.classList.toggle('rostrum-selection-bad', on);
+    if (on) this.query.setAttribute('aria-invalid', 'true');
+    else this.query.removeAttribute('aria-invalid');
   }
 
   toggle(open) {
@@ -179,7 +190,7 @@ export class SelectionLine {
     if (open) this.render();
     else {
       this.query.value = '';
-      this.query.classList.remove('rostrum-selection-bad');
+      this.bad(false);
       this.said.textContent = '';
     }
   }
@@ -188,11 +199,11 @@ export class SelectionLine {
     const text = this.query.value;
     if (!text.trim()) return;
     if (!this.options.add(text)) {
-      this.query.classList.add('rostrum-selection-bad');
+      this.bad(true);
       return;
     }
     this.query.value = '';
-    this.query.classList.remove('rostrum-selection-bad');
+    this.bad(false);
     this.said.textContent = '';
   }
 
@@ -216,7 +227,7 @@ export class SelectionLine {
       this.say();
     }, {signal});
     this.query.addEventListener('keydown', e => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         this.add();
       } else if (e.key === 'Backspace' && !this.query.value && this.current.length) {
@@ -239,7 +250,7 @@ export class SelectionLine {
       this.nameField.focus();
     }, {signal});
     this.nameField.addEventListener('keydown', e => {
-      if (e.key !== 'Enter') return;
+      if (e.key !== 'Enter' || e.isComposing) return;
       e.preventDefault();
       const name = this.nameField.value.trim(), text = this.options.savable();
       if (!name || !text) return;
@@ -255,8 +266,10 @@ export class SelectionLine {
     }, {capture: true, signal});
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !this.panel.hidden) {
+        // фокус із закритої панелі чи поля запиту переходить на кнопку пресетів
+        const inside = this.host.contains(document.activeElement);
         this.toggle(false);
-        this.query.blur();
+        if (inside) this.opener.focus({preventScroll: true});
       }
     }, {signal});
   }

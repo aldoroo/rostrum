@@ -1,5 +1,6 @@
 /* A filter shown as a word with a count, pressing the word toggles it and a small word above flips it to the opposite
    The site supplies the words, the counts and what a change does */
+import {esc} from './util.js';
 
 export class Facet {
   /** @param {HTMLElement} host @param {any} options {label: text or an element that acts by itself, mark: a colour, not: word of the opposite, format(n), change(state)} */
@@ -13,7 +14,7 @@ export class Facet {
     const named = typeof options.label === 'string';
     host.classList.add('rostrum-facet');
     if (options.mark) host.style.setProperty('--rostrum-facet-mark', options.mark);
-    host.innerHTML = `<button type="button" class="rostrum-facet-not" aria-pressed="false">${options.not}</button>` +
+    host.innerHTML = `<button type="button" class="rostrum-facet-not" aria-pressed="false">${esc(options.not)}</button>` +
       `<span class="rostrum-facet-main">${named ? '<button type="button" class="rostrum-facet-name" aria-pressed="false"></button>' : '<span class="rostrum-facet-own"></span>'}<b></b></span>`;
     /** @type {any} */
     const place = host.querySelector(named ? '.rostrum-facet-name' : '.rostrum-facet-own');

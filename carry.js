@@ -1,5 +1,6 @@
 /* Moving and resizing an object, both started from its menu
    From there the object follows the pointer with no button held, the next press puts it down, Esc or the right button cancels
+   Почате з клавіатури несуть стрілки, Enter кладе об'єкт, Esc повертає назад
    Hovering or pressing on an object never moves it
    The camera drifts along when the pointer reaches the edge of the frame */
 import {LEAST_SCALE, MOST_SCALE} from './object.js';
@@ -10,6 +11,14 @@ const DRIFT_SPEED = 18;
 // a width or height the pointer has not moved this far along stays free to follow the content
 const SIZE_TOUCHED = 8;
 const SCALE_SAVE_MS = 500;
+// стрілка несе об'єкт на стільки пікселів кадру, з Shift учетверо далі
+const KEY_STEP = 16;
+const KEY_ARROWS = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+
+const middleOf = el => {
+  const r = el.getBoundingClientRect();
+  return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+};
 
 export class Carry {
   /** @param {import('./index.js').Rostrum} rostrum */
@@ -64,17 +73,42 @@ export class Carry {
       this.eatMenu = false;
     });
     this.rostrum.listen(window, 'pointermove', e => {
+      const carried = this.moving || this.sizing;
+      if (carried) {
+        carried.kx = e.clientX;
+        carried.ky = e.clientY;
+      }
       if (this.sizing) this.followSize(e);
       else if (this.moving) {
         this.moving.last = e;
         this.followMove(e);
       }
     });
+    // поки об'єкт несуть, його клавіші йдуть першими, сторінка під ним їх не дістає
     this.rostrum.listen(window, 'keydown', e => {
-      if (e.key !== 'Escape' || !this.active) return;
-      this.finish(true);
-      swallowNextClick();
-    });
+      const carried = this.moving || this.sizing;
+      if (!carried) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.finish(true);
+        swallowNextClick();
+        return;
+      }
+      if (!carried.keys) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.finish(false);
+        return;
+      }
+      const arrow = KEY_ARROWS[e.key];
+      if (!arrow) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const step = KEY_STEP * (e.shiftKey ? 4 : 1);
+      this.stepBy(arrow[0] * step, arrow[1] * step);
+    }, true);
     // Alt and the wheel over an object scale it, the object keeps its place on the table
     this.rostrum.listen(window, 'wheel', e => {
       if (!e.altKey || !targetOf(e).closest) return;
@@ -117,7 +151,8 @@ export class Carry {
     }, SCALE_SAVE_MS);
   }
 
-  startMove(object, x, y) {
+  startMove(object, x, y, keys = false) {
+    if (keys) ({x, y} = middleOf(object.el));
     const {rostrum} = this, memory = object.memory(), onLens = !!object.pin;
     let left = 0, top = 0;
     if (!onLens) {
@@ -128,7 +163,7 @@ export class Carry {
       object.pickUp();
     }
     const {camera} = rostrum, pin = object.pin;
-    this.moving = {object, tab: rostrum.tab, onLens, x, y, left, top, camX: camera.x, camY: camera.y, last: null, pinX: pin ? pin.x : 0, pinY: pin ? pin.y : 0, memory, frame: 0, drift: 0};
+    this.moving = {object, tab: rostrum.tab, onLens, x, y, kx: x, ky: y, keys, left, top, camX: camera.x, camY: camera.y, last: null, pinX: pin ? pin.x : 0, pinY: pin ? pin.y : 0, memory, frame: 0, drift: 0};
     object.setLifted(true);
     rostrum.collect();
     document.documentElement.classList.add('rostrum-carrying');
@@ -167,6 +202,27 @@ export class Carry {
     }
   }
 
+  /* один крок стрілки зсуває точку, за яку несуть, на (dx, dy) кадру, біля краю камера йде слідом і об'єкт тримає своє місце в кадрі */
+  stepBy(dx, dy) {
+    const s = this.sizing, m = this.moving;
+    if (s) {
+      s.kx += dx;
+      s.ky += dy;
+      this.followSize({clientX: s.kx, clientY: s.ky});
+      return;
+    }
+    const x = m.kx + dx, y = m.ky + dy;
+    const keepX = Math.max(EDGE, Math.min(innerWidth - EDGE, x)), keepY = Math.max(EDGE, Math.min(innerHeight - EDGE, y));
+    if (!m.onLens && (keepX !== x || keepY !== y)) {
+      const {camera} = this.rostrum;
+      camera.jump(camera.x + (x - keepX) * camera.scale, camera.y + (y - keepY) * camera.scale);
+      camera.apply();
+    }
+    m.kx = keepX;
+    m.ky = keepY;
+    this.followMove({clientX: m.kx, clientY: m.ky});
+  }
+
   endMove(cancelled) {
     const m = this.moving, {rostrum} = this;
     cancelAnimationFrame(m.drift);
@@ -191,12 +247,13 @@ export class Carry {
     if (this.active) this.finish(true);
   }
 
-  startSize(object, x, y) {
+  startSize(object, x, y, keys = false) {
+    if (keys) ({x, y} = middleOf(object.el));
     const {rostrum} = this, memory = object.memory();
     object.claimSpot();
     const at = object.world;
     // what is held to the lens stands in the frame at the scale of the frame, so one pointer pixel is one object pixel
-    this.sizing = {object, tab: rostrum.tab, x, y, w: at.w, h: at.h, k: object.pin ? 1 : rostrum.camera.scale, memory, frame: 0};
+    this.sizing = {object, tab: rostrum.tab, x, y, kx: x, ky: y, keys, w: at.w, h: at.h, k: object.pin ? 1 : rostrum.camera.scale, memory, frame: 0};
     document.documentElement.classList.add('rostrum-sizing');
     getSelection().removeAllRanges();
     this.readout(object);

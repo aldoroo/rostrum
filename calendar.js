@@ -3,10 +3,12 @@
    Times are wall clock seconds counted as UTC and the end of a period is exclusive */
 
 import {DAY, HOUR, MINUTE, PeriodClock, sharpCanvas, two} from './clock.js';
+import {esc} from './util.js';
 
 const WIDTH_OF = {day: 2, month: 2, year: 4, hour: 2, minute: 2};
 const WHEEL_NOTCH = 60;
 const MOST_WEEKS = 6;
+let periodIds = 0;
 // a drag over a group of digits starts after PULL_START_PX and moves one step per PULL_STEP_PX
 const PULL_START_PX = 3;
 const PULL_STEP_PX = 6;
@@ -197,12 +199,14 @@ export class PeriodPicker {
     /** @type {any} */
     this.pull = null;
     const {words} = options;
-    const part = name => `<input data-part="${name}" class="rostrum-period-w${WIDTH_OF[name]}" maxlength="${WIDTH_OF[name]}" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="${words.parts[name]}">`;
-    const end = (side, label) => `<span class="rostrum-period-end" data-side="${side}"><span class="rostrum-period-label">${label}</span><span class="rostrum-period-stamp">${part('day')}<i>.</i>${part('month')}<i>.</i>${part('year')}<b></b>${part('hour')}<i>:</i>${part('minute')}</span></span>`;
+    const part = name => `<input data-part="${name}" class="rostrum-period-w${WIDTH_OF[name]}" maxlength="${WIDTH_OF[name]}" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="${esc(words.parts[name])}">`;
+    // кожен кінець періоду це група з власною назвою, тож однакові поля дня й місяця різняться для читача екрана
+    const end = (side, label) => `<span class="rostrum-period-end" data-side="${side}" role="group" aria-label="${esc(label)}"><span class="rostrum-period-label">${esc(label)}</span><span class="rostrum-period-stamp">${part('day')}<i>.</i>${part('month')}<i>.</i>${part('year')}<b></b>${part('hour')}<i>:</i>${part('minute')}</span></span>`;
     host.classList.add('rostrum-period');
     host.classList.toggle('rostrum-period-dates', !!options.dates);
-    host.innerHTML = `<span class="rostrum-period-fields">${end('from', words.from)}<button type="button" class="rostrum-period-line" aria-expanded="false" aria-label="${words.calendar}"><canvas></canvas><span class="rostrum-period-length"></span></button>${end('to', words.to)}<span class="rostrum-period-said"></span></span>` +
-      `<div class="rostrum-period-panel" data-rostrum-popup data-rostrum-hands-off data-rostrum-sharp=".rostrum-period-fields" hidden><div class="rostrum-period-presets"><div class="rostrum-period-ready"></div><input class="rostrum-period-typed" autocomplete="off" spellcheck="false" placeholder="${options.placeholder}"></div>` +
+    const length = `rostrumPeriodLength${++periodIds}`;
+    host.innerHTML = `<span class="rostrum-period-fields">${end('from', words.from)}<button type="button" class="rostrum-period-line" aria-expanded="false" aria-label="${esc(words.calendar)}" aria-describedby="${length}"><canvas aria-hidden="true"></canvas><span class="rostrum-period-length" id="${length}"></span></button>${end('to', words.to)}<span class="rostrum-period-said" role="status"></span></span>` +
+      `<div class="rostrum-period-panel" data-rostrum-popup data-rostrum-hands-off data-rostrum-sharp=".rostrum-period-fields" hidden><div class="rostrum-period-presets"><div class="rostrum-period-ready"></div><input class="rostrum-period-typed" autocomplete="off" spellcheck="false" placeholder="${esc(options.placeholder)}" aria-label="${esc(options.placeholder)}"></div>` +
       `<div class="rostrum-period-body"><div class="rostrum-period-years"></div><div class="rostrum-period-months"></div>${options.dates ? '' : '<div class="rostrum-period-clock"></div>'}<div class="rostrum-period-readout"></div></div></div>`;
     /** @type {any} */
     const $ = selector => host.querySelector(selector);
@@ -351,7 +355,12 @@ export class PeriodPicker {
   commit() {
     clearTimeout(this.stepsTimer);
     const {options} = this, from = this.readSide('from'), to = this.readSide('to');
-    const mark = (side, names, bad) => names.forEach(name => this.partOf(side, name).classList.toggle('rostrum-period-bad', bad));
+    const mark = (side, names, bad) => names.forEach(name => {
+      const field = this.partOf(side, name);
+      field.classList.toggle('rostrum-period-bad', bad);
+      if (bad) field.setAttribute('aria-invalid', 'true');
+      else field.removeAttribute('aria-invalid');
+    });
     mark('from', ['day', 'month', 'year'], from.date === null);
     mark('from', ['hour', 'minute'], from.time === null);
     mark('to', ['day', 'month', 'year'], to.date === null);
@@ -479,7 +488,7 @@ export class PeriodPicker {
       if (el.value.length === width) this.move(el, 1);
     }, {signal});
     el.addEventListener('keydown', e => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         this.commit();
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -517,6 +526,8 @@ export class PeriodPicker {
   }
 
   hide() {
+    // фокус із закритої панелі вертається на кнопку календаря
+    if (!this.panel.hidden && this.panel.contains(document.activeElement)) this.line.focus({preventScroll: true});
     this.panel.hidden = true;
     this.line.setAttribute('aria-expanded', 'false');
     this.pending = null;
@@ -536,7 +547,7 @@ export class PeriodPicker {
     this.panel.hidden = false;
     this.line.setAttribute('aria-expanded', 'true');
     this.presets = typeof this.options.presets === 'function' ? this.options.presets() : this.options.presets;
-    this.ready.innerHTML = this.presets.map((p, i) => `<button type="button" data-preset="${i}">${p.label}</button>`).join('');
+    this.ready.innerHTML = this.presets.map((p, i) => `<button type="button" data-preset="${i}">${esc(p.label)}</button>`).join('');
     // the calendar shows two months with the end of the period in the right one
     const end = parts(this.empty ? (this.history ? this.history.to - DAY : this.options.now()) : this.window.to - MINUTE);
     this.left = {year: end.year, month: end.month};
@@ -572,10 +583,13 @@ export class PeriodPicker {
       if (p.year === year) sums[p.month] += b.values[options.bar] || 0;
     }
     const most = Math.max(1, ...sums), right = parts(wall(left.year, left.month + 1, 1));
+    // перемальований календар повертає фокус на ту саму кнопку року, місяця чи дня
+    const focused = /** @type {HTMLElement | null} */ (document.activeElement), kept = focused && this.panel.contains(focused) ? ['year', 'jump', 'day', 'month'].find(key => focused.dataset[key] !== undefined) : undefined;
+    const keptValue = kept ? focused.dataset[kept] : '';
     this.years.innerHTML = `<button type="button" data-year="-1" aria-label="${year - 1}">‹</button><b>${year}</b><button type="button" data-year="1" aria-label="${year + 1}">›</button>` +
       words.monthsShort.map((name, m) => {
         const here = left.month === m || (right.year === year && right.month === m);
-        return `<button type="button" data-jump="${m}" data-season="${SEASONS[m]}" class="${here ? 'rostrum-period-here' : ''}${sums[m] ? '' : ' rostrum-period-empty'}" style="--v:${(sums[m] / most).toFixed(2)}">${name}</button>`;
+        return `<button type="button" data-jump="${m}" data-season="${SEASONS[m]}" class="${here ? 'rostrum-period-here' : ''}${sums[m] ? '' : ' rostrum-period-empty'}" style="--v:${(sums[m] / most).toFixed(2)}">${esc(name)}</button>`;
       }).join('');
     const month = (y, m) => {
       const at = parts(wall(y, m, 1));
@@ -585,12 +599,13 @@ export class PeriodPicker {
       const cells = weeks.map(week => `<tr>${week.map(day => {
         if (day === null) return '<td></td>';
         const b = this.buckets.get(day), v = b ? (b.values[options.bar] || 0) / this.most : 0;
-        const marks = options.marks.filter(mark => b && b.values[mark.name]).map(mark => `<i style="background:${mark.color}"></i>`).join('');
-        return `<td><button type="button" class="rostrum-day${b ? '' : ' rostrum-day-none'}${day === today ? ' rostrum-day-today' : ''}" data-day="${day}" style="--v:${Math.sqrt(v).toFixed(2)}"${day > today ? ' disabled' : ''}>${parts(day).day}<span>${marks}</span></button></td>`;
+        const marks = options.marks.filter(mark => b && b.values[mark.name]).map(mark => `<i style="background:${esc(mark.color)}"></i>`).join('');
+        return `<td><button type="button" class="rostrum-day${b ? '' : ' rostrum-day-none'}${day === today ? ' rostrum-day-today' : ''}" data-day="${day}" aria-label="${dateText(day)}"${day === today ? ' aria-current="date"' : ''} style="--v:${Math.sqrt(v).toFixed(2)}"${day > today ? ' disabled' : ''}>${parts(day).day}<span>${marks}</span></button></td>`;
       }).join('')}</tr>`).join('');
-      return `<div class="rostrum-period-month"><button type="button" class="rostrum-period-title" data-month="${wall(at.year, at.month, 1)}"><span data-season="${SEASONS[at.month]}">${words.months[at.month]}</span> ${at.year}</button><table><tr>${words.weekdays.map(d => `<th>${d}</th>`).join('')}</tr>${cells}${spare}</table></div>`;
+      return `<div class="rostrum-period-month"><button type="button" class="rostrum-period-title" data-month="${wall(at.year, at.month, 1)}"><span data-season="${SEASONS[at.month]}">${esc(words.months[at.month])}</span> ${at.year}</button><table><tr>${words.weekdays.map(d => `<th>${esc(d)}</th>`).join('')}</tr>${cells}${spare}</table></div>`;
     };
     this.months.innerHTML = month(left.year, left.month) + month(left.year, left.month + 1);
+    if (kept) /** @type {HTMLElement | null} */ (this.panel.querySelector(`[data-${kept}="${CSS.escape(keptValue)}"]`))?.focus({preventScroll: true});
     if (this.clock) {
       this.clock.host.classList.toggle('rostrum-period-whole', !!this.empty);
       if (!this.empty) this.clock.show(this.window);
@@ -661,9 +676,13 @@ export class PeriodPicker {
     }, {signal});
     this.line.addEventListener('click', () => this.toggle(this.panel.hidden), {signal});
     this.typedField.addEventListener('keydown', e => {
-      if (e.key !== 'Enter') return;
+      if (e.key !== 'Enter' || e.isComposing) return;
+      // the panel closes and gives the focus back to its button, the same press of Enter would then press that button and open the panel again
+      e.preventDefault();
       const range = parseRange(this.typedField.value, this.options.now(), this.options.words);
       this.typedField.classList.toggle('rostrum-period-bad', !range);
+      if (range) this.typedField.removeAttribute('aria-invalid');
+      else this.typedField.setAttribute('aria-invalid', 'true');
       if (!range) return;
       this.typedField.value = '';
       this.choose(range.from, range.to);

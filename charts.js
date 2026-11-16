@@ -3,9 +3,14 @@
    Plain script with no imports so a page can call it straight away */
 (root => {
   // a page sets its own names here before it draws
-  const names = {grid: '--rostrum-hair', cross: 'rostrum-chart-cross', legend: 'rostrum-chart-legend', tip: 'rostrum-tip', prism: 'rostrum-chart-prism', font: '10px sans-serif'};
+  const names = {grid: '--rostrum-hair', cross: 'rostrum-chart-cross', legend: 'rostrum-chart-legend', tip: 'rostrum-tip', prism: 'rostrum-chart-prism', column: 'rostrum-chart-column', columnEdge: 'rostrum-chart-column-edge', font: '10px sans-serif'};
   const colours = new Map(), reported = new Set();
   const NO_COLOUR = '#888';
+  // копія wallClock з util.js, бо цей скрипт без імпортів
+  const wallClock = (date = new Date()) => {
+    const pad = n => String(n).padStart(2, '0'), offset = -date.getTimezoneOffset(), abs = Math.abs(offset);
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${offset >= 0 ? '+' : '-'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  };
 
   /* Canvas cannot read var(--name), so it is resolved here
      A token nobody defined is reported once and drawn grey */
@@ -16,7 +21,7 @@
       const found = getComputedStyle(document.documentElement).getPropertyValue(asked[1]).trim();
       if (!found && !asked[2] && !reported.has(text)) {
         reported.add(text);
-        console.error(`${new Date().toISOString()} ChartCore: the colour token ${asked[1]} is not defined, it is drawn grey`);
+        console.error(`${wallClock()} ChartCore: the colour token ${asked[1]} is not defined, it is drawn grey`);
       }
       colours.set(text, found || asked[2] || NO_COLOUR);
     }
@@ -363,6 +368,126 @@
     return {draw, light};
   };
 
+  /* A column as lit glass, a faint body under a bright upper edge
+     key names the column across redraws, swap moves a column with the same key to its new place, body is how solid the glass is */
+  const column = ({x, y, w, h, color, strength = 1, body = 0.24, key, attrs = ''}) => {
+    const n = v => (+v).toFixed(2), tall = Math.max(0, h), named = key == null ? '' : ` data-m="${key}"`, edge = key == null ? '' : ` data-m="${key}~"`;
+    return `<rect class="${names.column}" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(tall)}" fill="${color}" fill-opacity="${n(body * strength)}"${named}${attrs ? ` ${attrs}` : ''}/>` +
+      (tall > 0 ? `<rect class="${names.columnEdge}" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(Math.min(1.6, tall))}" fill="${color}" fill-opacity="${n(strength)}"${edge} pointer-events="none"/>` : '');
+  };
+
+  const SWAP_SPRING = {stiffness: 200, damping: 17};
+  // every next place along the chart starts this much later, so a change runs across it
+  const SWAP_STAGGER_MS = 30;
+  // past this many marks a change is shown at once, a frame of that many writes would take too long
+  const SWAP_MOST = 1200;
+  const MOVED = {rect: ['x', 'y', 'width', 'height'], circle: ['cx', 'cy'], line: ['x1', 'y1', 'x2', 'y2'], polyline: ['points'], path: ['d']};
+  const NUMBER = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi;
+  const swaps = new WeakMap();
+  const shapeOf = mark => {
+    const read = {};
+    for (const name of MOVED[mark.localName] || []) read[name] = mark.getAttribute(name) || '';
+    return read;
+  };
+  const marksOf = el => {
+    const found = new Map();
+    for (const mark of el.querySelectorAll('[data-m]')) if (MOVED[mark.localName]) found.set(`${mark.localName}|${mark.dataset.m}`, mark);
+    return found;
+  };
+  const leftOf = shape => {
+    const first = shape.x ?? shape.cx ?? shape.x1 ?? (shape.points || shape.d || '').match(NUMBER)?.[0];
+    return Number(first) || 0;
+  };
+
+  /* Puts new markup into a chart, marks that keep their data-m spring from where they stood to where they stand now, one place after another along the chart
+     A mark that was not there grows from its foot or fades in, a mark with another count of points changes at once
+     Returns true when anything moves */
+  const swap = (el, html, {stagger = SWAP_STAGGER_MS, spring = SWAP_SPRING} = {}) => {
+    const before = new Map([...marksOf(el)].map(([key, mark]) => [key, shapeOf(mark)]));
+    const running = swaps.get(el);
+    if (running) cancelAnimationFrame(running.frame);
+    swaps.delete(el);
+    el.innerHTML = html;
+    if (!before.size || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const after = marksOf(el);
+    if (after.size > SWAP_MOST) return false;
+    const moving = [];
+    for (const [key, mark] of after) {
+      const to = shapeOf(mark), was = before.get(key), parts = [];
+      let from = was;
+      if (!was) {
+        // the upper edge of a new column comes with the light, its body grows from the foot
+        if (mark.localName === 'rect' && !mark.dataset.m.endsWith('~')) from = {...to, y: String(Number(to.y) + Number(to.height)), height: '0'};
+        else {
+          moving.push({mark, parts: [], fade: true, left: leftOf(to)});
+          continue;
+        }
+      }
+      for (const name of MOVED[mark.localName]) {
+        if (from[name] === to[name]) continue;
+        const a = from[name].match(NUMBER) || [], b = to[name].match(NUMBER) || [];
+        // a line with another count of points has no point to come from
+        if (a.length !== b.length) continue;
+        parts.push({name, a: a.map(Number), b: b.map(Number), text: to[name], least: name === 'width' || name === 'height' ? 0 : -Infinity});
+      }
+      if (parts.length) moving.push({mark, parts, fade: false, left: leftOf(to)});
+    }
+    if (!moving.length) return false;
+    const places = [...new Set(moving.map(item => Math.round(item.left)))].sort((p, q) => p - q), order = new Map(places.map((place, i) => [place, i]));
+    for (const item of moving) {
+      Object.assign(item, {at: 0, speed: 0, wait: order.get(Math.round(item.left)) * stagger / 1000, done: false});
+      write(item, 0);
+    }
+    const state = {frame: 0};
+    let last = performance.now();
+    const step = now => {
+      if (!el.isConnected || swaps.get(el) !== state) return;
+      const dt = Math.min((now - last) / 1000, 1 / 30);
+      last = now;
+      let left = 0;
+      for (const item of moving) {
+        if (item.done) continue;
+        if (item.wait > 0) {
+          item.wait -= dt;
+          left++;
+          continue;
+        }
+        for (let k = 0; k < 4; k++) {
+          item.speed += (-spring.stiffness * (item.at - 1) - spring.damping * item.speed) * dt / 4;
+          item.at += item.speed * dt / 4;
+        }
+        item.done = Math.abs(item.at - 1) < 0.002 && Math.abs(item.speed) < 0.02;
+        write(item, item.done ? 1 : item.at);
+        if (!item.done) left++;
+      }
+      if (left) state.frame = requestAnimationFrame(step);
+      else swaps.delete(el);
+    };
+    swaps.set(el, state);
+    state.frame = requestAnimationFrame(step);
+    return true;
+  };
+
+  function write(item, at) {
+    if (item.fade) {
+      if (at >= 1) item.mark.removeAttribute('opacity');
+      else item.mark.setAttribute('opacity', Math.max(0, Math.min(1, at)).toFixed(3));
+      return;
+    }
+    for (const part of item.parts) {
+      if (at === 1) {
+        item.mark.setAttribute(part.name, part.text);
+        continue;
+      }
+      let i = 0;
+      item.mark.setAttribute(part.name, part.text.replace(NUMBER, () => {
+        const value = part.a[i] + (part.b[i] - part.a[i]) * at;
+        i++;
+        return Math.max(part.least, value).toFixed(2);
+      }));
+    }
+  }
+
   const newTip = () => {
     const tip = document.createElement('div');
     tip.className = names.tip;
@@ -370,5 +495,5 @@
     return tip;
   };
 
-  root.ChartCore = {names, token, widthOf, evenTicks, stepTicks, frame, legend, canvasOf, paintAxes, paintLevels, HitGrid, unitsOf, tipText, bandHover, markHover, prism, newTip};
+  root.ChartCore = {names, token, widthOf, evenTicks, stepTicks, frame, legend, canvasOf, paintAxes, paintLevels, HitGrid, unitsOf, tipText, bandHover, markHover, prism, newTip, column, swap};
 })(globalThis);

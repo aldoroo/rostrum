@@ -23,8 +23,8 @@ def test_smoothstep_edges_rise():
 
 
 def test_exponents_of_distances_cannot_overflow():
-    # exp of a large positive value is infinity, infinity times a mask of zero is NaN, and NaN paints the pixel black.
-    # A distance measured to one side goes negative on the other, so it has to be clamped first
+    # exp of a large positive value is infinity, infinity times a mask of zero is NaN and NaN paints the pixel black
+    # a distance measured to one side goes negative on the other, so it is clamped first
     shader = _fragment()
     unguarded = [call for call in re.findall(r"exp\(([^;]*?)\)", shader) if "fromLeft" in call and "max(" not in call]
     assert not unguarded

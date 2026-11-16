@@ -1,7 +1,7 @@
 /* The wheel, keys and a drag on the table move the camera, a press on a control or a letter stays with the page so text can be selected
    Page scrolling is redirected to the camera so code written for a page keeps working */
 import {CAMERA_F, MAX_H, MIN_H} from './camera.js';
-import {FINGER_CLICK_MS, isTyping, swallowNextClick, targetOf} from './util.js';
+import {FINGER_CLICK_MS, isTyping, reducedMotion, swallowNextClick, targetOf} from './util.js';
 
 const WORKING_START = 4;
 const FINGER_START = 10;
@@ -10,6 +10,8 @@ const SWIPE_TAB = 70;
 const GLIDE = 0.95;
 // wheel events closer together than this belong to one turn, including the inertia of a touchpad or a free wheel
 const WHEEL_TURN_MS = 220;
+// ці елементи самі рухають свій вибір стрілками, камера лишає їм клавіші
+const OWN_ARROWS = '[data-rostrum-hands-off],[data-rostrum-popup],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="grid"],[role="tree"],[role="combobox"],input[type="radio"]';
 
 /* the nearest ancestor that can still scroll in this direction, null when all are at their end */
 function scrollsItself(el, dy, dx) {
@@ -94,7 +96,7 @@ export class Input {
       }
       const r = this.getBoundingClientRect(), k = camera.scale;
       if (options && options.block === 'nearest' && r.top >= camera.top && r.bottom <= innerHeight - rostrum.options.bottom && r.left >= 0 && r.right <= innerWidth) return;
-      camera.moveTo(camera.x + (r.left - camera.left) * k, camera.y + (r.top - (rostrum.isDock(this) ? camera.top : rostrum.headroom())) * k);
+      camera.moveTo(camera.x + (r.left - camera.left) * k, camera.y + (r.top - (rostrum.isDock(this) ? camera.top : rostrum.headroom(this))) * k);
     };
     // the browser scrolls a clipped box to show what gets the focus, that becomes a camera move
     rostrum.listen(frame, 'scroll', () => {
@@ -273,6 +275,8 @@ export class Input {
 
   /* the camera goes on after the finger and slows down the way a flicked page does */
   glide(vx, vy) {
+    // з prefers-reduced-motion стіл зупиняється разом із пальцем
+    if (reducedMotion()) return;
     const {camera} = this.rostrum;
     let last = performance.now();
     const step = now => {
@@ -316,10 +320,12 @@ export class Input {
     const {rostrum} = this, {camera} = rostrum;
     rostrum.listen(window, 'keydown', e => {
       const t = targetOf(e);
-      if (isTyping(t) || t.matches('[role="slider"],[data-rostrum-hands-off]') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || rostrum.carry.active || isTyping(t) || (t.closest && t.closest(OWN_ARROWS)) || e.ctrlKey || e.metaKey || e.altKey) return;
       const step = 220 * camera.goalScale;
       const keys = {ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0], PageUp: [0, -innerHeight * 0.8], PageDown: [0, innerHeight * 0.8]}[e.key];
       if (!keys) return;
+      // блок із фокусом, який ще можна прокрутити в цей бік, прокручується сам, камера рушає, коли він дійшов до краю
+      if (t !== document.body && scrollsItself(t, keys[1], keys[0])) return;
       e.preventDefault();
       camera.moveTo(camera.goalX + keys[0], camera.goalY + keys[1]);
     });

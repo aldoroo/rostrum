@@ -11,6 +11,8 @@ const CELL_FLASH = 'color-mix(in oklch,var(--rostrum-glow) 22%,transparent)';
 const NO_FLASH = 'color-mix(in oklch,var(--rostrum-glow) 0%,transparent)';
 // a page open for days must not remember every row it ever showed
 const SEEN_MOST = 50000;
+// місць, заголовків, показників і графіків мало, вони лежать окремо від рядків і клітинок таблиць
+const PLACES_MOST = 20000;
 // when a whole table is rewritten only this many cells run their digits, more would force a layout on every frame
 const DECODE_MOST = 40;
 // timings of the parts of an object, counted from the moment its outline lights up
@@ -36,6 +38,8 @@ const PASSING_MS = 260;
 const MORPH_MS = 520;
 const MORPH_EASE = 'cubic-bezier(.2,.8,.2,1)';
 const SHAPES_MOST = 600;
+// a chart that changes again this soon after it was animated just shows the new picture, two pulses in a row read as a blink
+const AGAIN_MS = 1500;
 
 function inFrame(el) {
   const r = el.getBoundingClientRect();
@@ -44,7 +48,7 @@ function inFrame(el) {
 
 function write(el, delay, duration = 460) {
   if (reducedMotion() || !el.animate) return;
-  // keep any filter out of this animation, a clip-path and a filter animated together make the first 3D camera frame over that tab kill the tab (STATUS_BREAKPOINT on Intel Iris Xe)
+  // no filter in this animation, clip-path and filter animated together crash the tab on its first 3D camera frame on Intel Iris Xe
   el.animate([
     {clipPath: 'inset(-6px 100% -6px -6px)'},
     {clipPath: 'inset(-6px 0% -6px -6px)', offset: 0.8},
@@ -85,24 +89,66 @@ function shapesOf(svg) {
     const form = tag === 'rect' ? {x: read('x'), y: read('y'), width: read('width'), height: read('height')} : tag === 'circle' ? {cx: read('cx'), cy: read('cy')} : {d: shape.getAttribute('d') || ''};
     out.set(`${kind}#${turn}`, {shape, form});
   }
-  return out;
+  return {shapes: out, words: [...svg.querySelectorAll('text')].map(label => label.textContent)};
 }
 
 const samePath = (a, b) => a.replace(/[^A-Za-z]/g, '') === b.replace(/[^A-Za-z]/g, '');
 
 const keyframe = form => (form.d !== undefined ? {d: `path("${form.d}")`} : Object.fromEntries(Object.entries(form).map(([name, value]) => [name, `${value}px`])));
 
-/* returns false when the two pictures have too little in common to morph */
+/* returns false when the two pictures have too little in common to morph, only what changed moves */
 function morph(svg, before, after) {
-  const common = [...after.keys()].filter(key => before.has(key));
-  if (common.length < Math.max(before.size, after.size) * 0.6) return false;
-  for (const [key, {shape, form}] of after) {
-    const was = before.get(key);
+  const common = [...after.shapes.keys()].filter(key => before.shapes.has(key));
+  if (common.length < Math.max(before.shapes.size, after.shapes.size) * 0.6) return false;
+  for (const [key, {shape, form}] of after.shapes) {
+    const was = before.shapes.get(key);
     if (!was) shape.animate([{opacity: 0}, {opacity: 1}], {duration: MORPH_MS});
-    else if (form.d === undefined || samePath(was.form.d, form.d)) shape.animate([keyframe(was.form), keyframe(form)], {duration: MORPH_MS, easing: MORPH_EASE});
+    else if (JSON.stringify(was.form) !== JSON.stringify(form) && (form.d === undefined || samePath(was.form.d, form.d))) shape.animate([keyframe(was.form), keyframe(form)], {duration: MORPH_MS, easing: MORPH_EASE});
   }
-  for (const label of svg.querySelectorAll('text')) label.animate([{opacity: 0.25}, {opacity: 1}], {duration: MORPH_MS});
+  svg.querySelectorAll('text').forEach((label, i) => {
+    if (label.textContent !== before.words[i]) label.animate([{opacity: 0.25}, {opacity: 1}], {duration: MORPH_MS});
+  });
   return true;
+}
+
+/* Пам'ять ефектів з межею, ключ, який знову спитали чи записали, стає наймолодшим
+   тож те, що сторінка ще показує, забувається останнім */
+export class Recall {
+  /** @param {number} most */
+  constructor(most) {
+    this.most = most;
+    /** @type {Map<string, any>} */
+    this.map = new Map();
+  }
+
+  get size() {
+    return this.map.size;
+  }
+
+  /* відомий ключ рахується використаним зараз */
+  has(key) {
+    if (!this.map.has(key)) return false;
+    this.set(key, this.map.get(key));
+    return true;
+  }
+
+  get(key) {
+    if (!this.map.has(key)) return undefined;
+    const value = this.map.get(key);
+    this.set(key, value);
+    return value;
+  }
+
+  set(key, value) {
+    this.map.delete(key);
+    this.map.set(key, value);
+    if (this.map.size <= this.most) return;
+    let over = this.map.size - Math.floor(this.most * 0.8);
+    for (const old of this.map.keys()) {
+      if (over-- <= 0) break;
+      this.map.delete(old);
+    }
+  }
 }
 
 /* true when the element paints something of its own, a surface, a frame or a line */
@@ -120,7 +166,9 @@ export class Fx {
     this.rostrum = rostrum;
     this.writing = writing;
     this.selectors = rostrum.options.fx;
-    this.seen = new Map();
+    this.seen = new Recall(PLACES_MOST);
+    // рядки й клітинки таблиць, довга робота наповнює їх тисячами
+    this.cells = new Recall(SEEN_MOST);
     this.born = new WeakMap();
     this.digits = new Digits();
     this.queue = new Set();
@@ -128,6 +176,7 @@ export class Fx {
     // elements that held something when drawn, what comes into them later is a repaint
     this.drawn = new WeakSet();
     this.pictures = new Map();
+    this.animatedAt = new Map();
     this.watch();
   }
 
@@ -160,6 +209,12 @@ export class Fx {
   strike(el) {
     if (!this.born.has(el)) this.born.set(el, performance.now() + this.untilLanding());
     this.rostrum.scene.request();
+  }
+
+  /* an object that went away and comes back is drawn as the first time */
+  forget(el) {
+    el.classList.remove('rostrum-lit');
+    this.born.delete(el);
   }
 
   /* shows an object for the first time, in a held tab only letThrough from the wait for its data can do that */
@@ -214,8 +269,8 @@ export class Fx {
     let changed = 0;
     this.seen.set(key, 1);
     [...table.querySelectorAll('tbody tr')].slice(0, 120).forEach((row, r) => {
-      const cells = [...row.children], rowKey = `${key}|${cells[0] ? cells[0].textContent.trim().slice(0, 48) : r}`, known = this.seen.has(rowKey);
-      this.seen.set(rowKey, 1);
+      const cells = [...row.children], rowKey = `${key}|${cells[0] ? cells[0].textContent.trim().slice(0, 48) : r}`, known = this.cells.has(rowKey);
+      this.cells.set(rowKey, 1);
       if (!quiet && row.animate && !known) {
         if (first) {
           if (r < 18) row.animate([{opacity: 0}, {opacity: 1}], {duration: 280, delay: delay + r * 24, fill: 'backwards'});
@@ -223,8 +278,8 @@ export class Fx {
       }
       cells.forEach((cell, c) => {
         this.digits.settle(cell);
-        const cellKey = `${rowKey}|${c}`, before = this.seen.get(cellKey), now = cell.textContent;
-        this.seen.set(cellKey, now);
+        const cellKey = `${rowKey}|${c}`, before = this.cells.get(cellKey), now = cell.textContent;
+        this.cells.set(cellKey, now);
         if (quiet || before === undefined || before === now || !/\d/.test(now)) return;
         if (++changed <= DECODE_MOST) this.digits.run(cell, 0, 420, before);
         if (cell.animate) cell.animate([{backgroundColor: CELL_FLASH}, {backgroundColor: NO_FLASH}], {duration: 900, easing: 'ease-out'});
@@ -306,7 +361,6 @@ export class Fx {
         if (v) this.digits.run(v, delay + WORDS_AT + i * 20, 620);
       });
     }
-    this.forgetOldest();
   }
 
   compareHeads(root, delay, quiet) {
@@ -334,22 +388,15 @@ export class Fx {
       if (now) this.pictures.set(key, now);
       if (!seen) return;
       if (before === undefined) {
+        this.animatedAt.set(key, performance.now() + delay);
         if (picture.tagName === 'svg') draw(picture, delay + FORMS_AT);
         else if (picture.animate && !reducedMotion()) picture.animate([{opacity: 0}, {opacity: 1}], {duration: 760, delay: delay + FORMS_AT, easing: 'ease-out', fill: 'backwards'});
         return;
       }
-      if (quiet || !picture.animate || reducedMotion()) return;
+      if (quiet || !picture.animate || reducedMotion() || performance.now() - (this.animatedAt.get(key) ?? -Infinity) < AGAIN_MS) return;
+      this.animatedAt.set(key, performance.now());
       if (!(was && now && morph(picture, was, now))) picture.animate([{opacity: 0.45}, {opacity: 1}], {duration: 420, easing: 'ease-out'});
     });
-  }
-
-  forgetOldest() {
-    if (this.seen.size <= SEEN_MOST) return;
-    let over = this.seen.size - Math.floor(SEEN_MOST * 0.8);
-    for (const key of this.seen.keys()) {
-      if (over-- <= 0) break;
-      this.seen.delete(key);
-    }
   }
 
   stop() {

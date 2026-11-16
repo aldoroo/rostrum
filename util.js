@@ -14,6 +14,18 @@ export const coarse = () => matchMedia('(pointer: coarse)').matches;
 // the click of a finger comes this long after it is lifted
 export const FINGER_CLICK_MS = 400;
 
+/* настінний час машини з її зсувом, без переведення через UTC, для міток у логах і записах */
+export function wallClock(date = new Date()) {
+  const pad = n => String(n).padStart(2, '0'), offset = -date.getTimezoneOffset(), abs = Math.abs(offset);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${offset >= 0 ? '+' : '-'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/* ритм кадрів екрана, нижня чверть проміжків між кадрами, тож поодинокі довгі кадри його не зсувають, 0 без проміжків */
+export function framePeriod(gaps) {
+  const sorted = gaps.filter(gap => gap > 0).sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.floor((sorted.length - 1) / 4)] : 0;
+}
+
 export const isTyping = el => el.matches('input,select,textarea,[contenteditable]') || el.isContentEditable;
 
 const ESCAPES = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'};

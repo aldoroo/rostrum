@@ -2,14 +2,25 @@
    Lamps are fixed in the room, the material is mid grey and looks dim only because light is low, scratches are a height map and page objects are emitters
    It draws only when something moved */
 import {CAMERA_F} from './camera.js';
-import {SLIDE_MS} from './object.js';
-import {Pace} from './pace.js';
+import {GROW_SHARE, SLIDE_EASE, SLIDE_MS} from './object.js';
+import {LOWER_STEP, Pace} from './pace.js';
 import {ZONE_COLUMN, ZONE_ROW} from './table.js';
-import {coarse} from './util.js';
+import {coarse, wallClock} from './util.js';
 
 const SCENE_MAX_EMITTERS = 32;
 const SCENE_MAX_SCANS = 14;
 const SCENE_MAX_SEAMS = 24;
+const SCENE_MAX_NAMES = 16;
+// the names of the grounds are painted into rows of one texture
+const NAME_ROW = 64;
+const NAME_WIDE = 1024;
+// a name is this tall on the table and stands this far above the ground of its tab
+const NAME_HEIGHT = 132;
+const NAME_ABOVE = 168;
+// grains of the coat flare while the camera moves and this long after it stopped
+const MOTION_MS = 650;
+// the light of the room comes to a new colour over this time
+const ROOM_MS = 1600;
 const SCENE_TILE = 1600;
 const SCRATCH_TEXELS = 2048;
 const SCRATCH_TEXELS_LITE = 1024;
@@ -17,7 +28,6 @@ const SCRATCH_TEXELS_LITE = 1024;
 const BUSY_MS = 250;
 // a rise of the render scale waits for the camera to rest this long, a canvas of a new size can cost a frame
 const REST_MS = 400;
-const LOWER_STEP = 0.8;
 // a new accent light rises over this time, along with the figure it lights
 const ACCENT_MS = 900;
 const MOST_PIXELS = 3500000;
@@ -27,59 +37,73 @@ const LIGHT_REACH = 500;
 const FLASH_MS = 720;
 const LITE_FRAME_MS = 30;
 const LITE_EMITTERS = 10;
+// in lite the table is drawn this share of the frame past each of its edges, a camera that moved on since the draw has something to show there
+const LITE_OVER = 0.08;
+// in lite a new draw begins when the last one has taken no more than one part in this many of the time since it began
+const LITE_REST = 2;
+// a table that misses the rhythm of the display moves with a smaller share of its pixels and gets them all back when the camera stands
+const MOVE_STEP = 0.85;
+const MOVE_FLOOR = 0.6;
+// ритм екрана міряється стількома порожніми кадрами, поки стіл не малює, і знову через хвилину, бо вікно могли перенести на інший екран
+const PROBE_FRAMES = 24;
+const PROBE_EVERY_MS = 60000;
 
 const SCENE_VERTEX = `#version 300 es
 in vec2 corner;void main(){gl_Position=vec4(corner,0.,1.);}`;
 
 const vec3 = values => `vec3(${values.map(v => v.toFixed(3)).join(',')})`;
 
-const seamFunction = (name, lines, count, cell) => `float ${name}(float v){
-  if(${count}==0)return 1e6;
-  float d=1e6;for(int i=0;i<${count};i++)d=min(d,abs(v-${lines}[i]));
-  float beyond=v<${lines}[0]?${lines}[0]-v:v-${lines}[${count}-1];
-  if(beyond>0.){float m=mod(beyond,${cell}.);d=min(d,min(m,${cell}.-m));}
-  return d;
+/* One pass over the joints of an axis, x is the point minus its nearest joint and y the number of its slab from the first joint
+   Past the last joint the table goes on in cells of the usual size */
+const jointFunction = (name, lines, count, cell) => `vec2 ${name}(float v){
+  if(${count}==0)return vec2(1e6,floor(v/${cell}.));
+  float d=1e6,n=0.;
+  for(int i=0;i<${count};i++){float o=v-${lines}[i];if(abs(o)<abs(d))d=o;n+=step(0.,o);}
+  float first=${lines}[0],last=${lines}[${count}-1];
+  if(v<first){float b=first-v,m=mod(b,${cell}.),o=m<${cell}.-m?-m:${cell}.-m;n-=ceil(b/${cell}.);if(abs(o)<abs(d))d=o;}
+  else if(v>last){float b=v-last,m=mod(b,${cell}.),o=m<${cell}.-m?m:m-${cell}.;n+=floor(b/${cell}.);if(abs(o)<abs(d))d=o;}
+  return vec2(d,n);
 }`;
 
 /* to brighten the room raise the lamp and leave the table as is */
 function fragmentSource({lamp = [0.86, 0.97, 1.08], albedo = [0.205, 0.225, 0.24]} = {}) {
   const SCENE_FRAGMENT = `#version 300 es
 precision highp float;
-uniform vec2 res;uniform float pixel;uniform vec3 target;uniform float camH,camF,tilt;
+uniform vec2 res,frame;uniform float pixel;uniform vec3 target;uniform float camH,camF,tilt;
 uniform int emitters;uniform vec4 rect[${SCENE_MAX_EMITTERS}];uniform vec4 tint[${SCENE_MAX_EMITTERS}];
 uniform int scans;uniform vec4 scanRect[${SCENE_MAX_SCANS}];uniform float scanHead[${SCENE_MAX_SCANS}];
 uniform sampler2D scratches;
 uniform int seamsX,seamsY;uniform float seamX[${SCENE_MAX_SEAMS}];uniform float seamY[${SCENE_MAX_SEAMS}];
+uniform float motion;uniform vec3 room;
+uniform int names;uniform vec4 nameRect[${SCENE_MAX_NAMES}];uniform sampler2D nameRows;
 out vec4 color;
-const float LAMP_Z=1750.;const vec2 LAMP_CELL=vec2(1180.,2100.);const vec2 LAMP_HALF=vec2(46.,620.);
-const vec3 LAMP=${vec3(lamp)};const vec3 ALBEDO=${vec3(albedo)};
+// a few wide soft panels hang over the table, turned against its joints, so a reflection is one broad slope of light
+const float LAMP_Z=1750.;const vec2 LAMP_CELL=vec2(4300.,3500.);const vec2 LAMP_HALF=vec2(1000.,400.);
+const vec2 LAMP_TURN=vec2(.8961,.4439);const vec2 LAMP_SHIFT=vec2(2350.,1500.);
+const vec3 LAMP0=${vec3(lamp)};const vec3 ALBEDO=${vec3(albedo)};
 const float TILE=${SCENE_TILE}.;
 const float COVER_GLOSS=.86;const float COVER_DIM=.16;
 // smoothstep with falling edges is undefined in GLSL, every GPU answers its own way
 float fall(float high,float low,float x){return 1.-smoothstep(low,high,x);}
 float box(vec2 p,vec2 h){vec2 d=abs(p)-h;return length(max(d,0.))+min(max(d.x,d.y),0.);}
 vec3 ground(vec2 p){return texture(scratches,p/TILE).rgb;}
-// distance to the nearest joint, past the last cell the table goes on in cells of the usual size
-${seamFunction('seamAcross', 'seamX', 'seamsX', ZONE_COLUMN)}
-${seamFunction('seamDown', 'seamY', 'seamsY', ZONE_ROW)}
-float heightAt(vec2 p){
-  vec3 g=ground(p);
-  // a groove around the ground of every tab, the joints between the slabs of the table
-  float groove=fall(1.6,.4,seamAcross(p.x))+fall(1.6,.4,seamDown(p.y));
-  return -g.r*.075-groove*3.;
-}
+vec2 lampCell(vec2 q){vec2 t=vec2(q.x*LAMP_TURN.x+q.y*LAMP_TURN.y,q.y*LAMP_TURN.x-q.x*LAMP_TURN.y)+LAMP_SHIFT;return mod(t,LAMP_CELL)-LAMP_CELL*.5;}
+${jointFunction('jointAcross', 'seamX', 'seamsX', ZONE_COLUMN)}
+${jointFunction('jointDown', 'seamY', 'seamsY', ZONE_ROW)}
+// a groove around the ground of every tab, the joints between the slabs of the table, by the distance to a joint
+float groove(float d){return fall(1.6,.4,abs(d));}
 // what the lamps give to a ray leaving the table, the strips reflect in it blurred by the roughness of the surface
 float lampsInRay(vec3 p,vec3 r,float rough){
   if(r.z<.02)return 0.;
   float t=(LAMP_Z-p.z)/r.z;vec2 q=p.xy+r.xy*t;
-  vec2 c=mod(q,LAMP_CELL)-LAMP_CELL*.5;
-  float blur=max(6.,rough*rough*t*.9);
+  vec2 c=lampCell(q);
+  float blur=max(170.,rough*rough*t*.9);
   float d=box(c,LAMP_HALF);
-  return fall(blur,-blur,d)*min(1.,90./blur);
+  return fall(blur,-blur,d)*min(1.,420./blur)*.36;
 }
 // the light that reaches the table, a pool under each strip with the falloff of distance and angle
 float lampsOnTable(vec2 p){
-  vec2 c=mod(p,LAMP_CELL)-LAMP_CELL*.5;
+  vec2 c=lampCell(p);
   float d=max(box(c,LAMP_HALF),0.);
   float cosine=LAMP_Z/sqrt(LAMP_Z*LAMP_Z+d*d);
   return cosine*cosine*cosine*cosine;
@@ -93,63 +117,88 @@ void main(){
   float t=-ro.z/rd.z;vec3 p=ro+rd*t;
   vec3 v=-rd;
   vec3 g=ground(p.xy);
+  vec3 LAMP=LAMP0*room;
+  // from high above a joint is thinner than a pixel, there it is drawn a pixel wide
+  float span=camH/camF;
+  vec2 across=jointAcross(p.x),down=jointDown(p.y);
+  float joint=fall(max(1.6,span*1.2),.4,min(abs(across.x),abs(down.x)));
+  // every slab was poured on its own, a little lighter or darker and a little more or less polished
+  vec2 slab=vec2(across.y,down.y);
+  float pour=fract(sin(dot(slab,vec2(41.3,289.1)))*43758.5453),polish=fract(pour*57.31);
   float e=1.8;
-  float hx=heightAt(p.xy+vec2(e,0.))-heightAt(p.xy-vec2(e,0.)),hy=heightAt(p.xy+vec2(0.,e))-heightAt(p.xy-vec2(0.,e));
+  // the slope of the surface from four points around, the joints are counted once for the pixel and the groove is taken at each of the points
+  float hx=(ground(p.xy-vec2(e,0.)).r-ground(p.xy+vec2(e,0.)).r)*.05+(groove(across.x-e)-groove(across.x+e))*3.;
+  float hy=(ground(p.xy-vec2(0.,e)).r-ground(p.xy+vec2(0.,e)).r)*.05+(groove(down.x-e)-groove(down.x+e))*3.;
   vec3 n=normalize(vec3(-hx,-hy,2.*e/.9));
-  float rough=clamp(.5+g.g*.2+g.b*.2,.05,1.);
+  float rough=clamp(.5+g.g*.2+g.b*.2+(polish-.5)*.09,.05,1.);
   float coat=clamp(.16+g.r*.4+g.g*.14+g.b*.25,.05,1.);
-  vec3 albedo=ALBEDO*(1.-.14*g.b);
+  vec3 albedo=ALBEDO*(1.-.14*g.b)*(.93+.14*pour)*(1.-.45*joint);
   const float f0=.04;
   vec3 r=reflect(rd,n);
   float fresnel=f0+(1.-f0)*pow(1.-max(dot(n,v),0.),5.);
   float pool=lampsOnTable(p.xy);
-  float room=.022+.105*pool*pool;
-  vec3 lit=albedo*room*LAMP;
+  float level=.05+.085*pool;
+  vec3 lit=albedo*level*LAMP;
   vec3 gloss=LAMP*fresnel*(lampsInRay(p,r,rough)*1.15+lampsInRay(p,r,coat)*.13);
   float near=1.-smoothstep(camF*1.15,camF*1.8,camH);
   // the steep wall of a scuff catches a lamp the flat top misses, a short soft glint that slides as the camera moves
   vec3 wall=normalize(vec3(-hx*7.,-hy*7.,2.*e/.9));
-  gloss+=LAMP*lampsInRay(p,reflect(rd,wall),.1)*smoothstep(.05,.24,g.r)*.03*near;
+  gloss+=LAMP*lampsInRay(p,reflect(rd,wall),.1)*smoothstep(.05,.24,g.r)*.05*near;
   // a few grains in the coat, each tilted its own way, a grain flares only while its mirror direction passes over a lamp
   vec2 grain=floor(p.xy/13.);
   float seedG=fract(sin(dot(grain,vec2(127.1,311.7)))*43758.5453);
-  if(seedG>.991&&near>0.){
+  if(seedG>.991&&near*motion>0.){
     vec2 at=grain*13.+vec2(fract(seedG*91.7),fract(seedG*37.3))*10.+1.5;
     vec3 tiltG=normalize(vec3(fract(seedG*13.1)-.5,fract(seedG*29.7)-.5,1.5));
     float flare=lampsInRay(p,reflect(rd,tiltG),.05);
     float dist=length(p.xy-at);
-    gloss+=LAMP*flare*(fall(1.3,.2,dist)*.34+.018*exp(-dist/2.2))*near;
+    gloss+=LAMP*flare*(fall(1.3,.2,dist)*1.6+.08*exp(-dist/2.2))*near*motion;
+  }
+  // the name of a ground is ground into the slab above it, the frosted cut scatters the light of the room and reads from high above
+  float high=smoothstep(camF*1.15,camF*1.8,camH);
+  if(high>0.)for(int i=0;i<names;i++){
+    vec4 q=nameRect[i];vec2 u=(p.xy-q.xy)/q.zw;
+    if(u.x<0.||u.x>1.||u.y<0.||u.y>1.)continue;
+    float cut=textureLod(nameRows,vec2(u.x,(float(i)+u.y)/${SCENE_MAX_NAMES}.),clamp(log2(span*${NAME_ROW}./q.w),0.,2.)).r;
+    lit+=LAMP*cut*high*(.05+.2*pool);
   }
   // objects are emitters in the surface, their light scatters in its top layer around them
   float cover=0.;
   for(int i=0;i<emitters;i++){
     vec2 c=rect[i].xy+rect[i].zw*.5;
     float d=box(p.xy-c,rect[i].zw*.5);
-    float inside=fall(.7,-.7,d);
-    float rim=fall(1.4,.2,abs(d));
-    float out_=max(d,0.);
+    // every pixel walks every object, so a term is counted only as far as the screen can show it
+    if(d>700.)continue;
     vec3 light=tint[i].rgb*abs(tint[i].a);
-    if(tint[i].a>0.)cover=max(cover,inside*min(1.,tint[i].a*4.));
     if(tint[i].a<0.){
+      if(d>90.)continue;
+      float inside=fall(.7,-.7,d);
       float fromLeft=p.x-rect[i].x;
       lit+=light*inside*(.0022+.052*exp(-max(fromLeft,0.)/64.));
       lit+=light*inside*fall(2.6,1.4,fromLeft)*.62;
       lit+=light*.016*exp(-max(d,0.)/12.)*fall(26.,0.,abs(p.x-rect[i].x));
       continue;
     }
+    float out_=max(d,0.);
+    float spill=.0016*exp(-out_/230.);
+    if(out_<330.)spill+=.009*exp(-out_/54.);
+    if(out_<70.)spill+=.022*exp(-out_/10.);
+    lit+=light*spill*(1.+.3*g.r+.4*g.g);
+    if(d>1.4)continue;
+    float inside=fall(.7,-.7,d);
+    float rim=fall(1.4,.2,abs(d));
+    cover=max(cover,inside*min(1.,tint[i].a*4.));
     float fromTop=1.-smoothstep(rect[i].y,rect[i].y+rect[i].w,p.y);
     float edgeLit=.72+.56*fromTop;
     lit+=light*inside*(.003+.017*exp(min(d,0.)/20.)*edgeLit);
     lit+=light*rim*.15*edgeLit;
-    float spill=.022*exp(-out_/10.)+.009*exp(-out_/54.)+.0016*exp(-out_/230.);
-    lit+=light*spill*(1.+.3*g.r+.4*g.g);
   }
   // an object waiting for data has a point of light on its rim with a tail behind it, when the data land one pass of light goes down it
   for(int i=0;i<scans;i++){
     vec4 q=scanRect[i];
     float d=box(p.xy-q.xy-q.zw*.5,q.zw*.5);
     if(d>70.)continue;
-    vec3 scanLight=LAMP*vec3(.62,.88,1.);
+    vec3 scanLight=LAMP0*vec3(.62,.88,1.);
     float head=scanHead[i];
     if(head<0.){
       float y=q.y+q.w*(-head)*1.12-q.w*.06;
@@ -168,7 +217,7 @@ void main(){
   lit=lit*(1.-COVER_DIM*cover)+gloss*(1.-COVER_GLOSS*cover);
   // lens falloff, the cosine of the angle off the axis to the fourth power, with a tighter vignette on top
   float off=length(s)/camF;float cosine=1./sqrt(1.+off*off);
-  lit*=pow(cosine,4.)*(1.-.5*smoothstep(.22,.62,length(s/(res/pixel))));
+  lit*=pow(cosine,4.)*(1.-.5*smoothstep(.22,.62,length(s/frame)));
   // a filmic curve and a grade, the shadows lean to teal and the highlights stay neutral
   lit*=1.15;
   vec3 m=(lit*(2.51*lit+.03))/(lit*(2.43*lit+.59)+.14);
@@ -208,8 +257,8 @@ function paintScratches(texels) {
   ctx.lineCap = 'round';
   const marks = [];
   for (let i = 0; i < 60; i++) marks.push({x: rnd() * size, y: rnd() * size, len: size * (0.2 + rnd() * 0.5), turn: wipe + (rnd() - 0.5) * 0.1, bend: (rnd() - 0.5) * 60, style: `rgba(0,255,0,${0.03 + rnd() * 0.05})`, width: 30 + rnd() * 110});
-  for (let i = 0; i < 2400; i++) marks.push({x: rnd() * size, y: rnd() * size, len: 4 + rnd() ** 2.4 * 130, turn: rnd() < 0.8 ? wipe + (rnd() - 0.5) * 0.34 : rnd() * Math.PI, bend: (rnd() - 0.5) * 5, style: `rgba(255,0,0,${0.07 + rnd() * 0.24})`, width: 0.5 + rnd() * 0.9});
-  for (let i = 0; i < 46; i++) marks.push({x: rnd() * size, y: rnd() * size, len: size * (0.14 + rnd() * 0.42), turn: wipe + (rnd() - 0.5) * 0.2, bend: (rnd() - 0.5) * 90, style: `rgba(255,0,0,${0.1 + rnd() * 0.22})`, width: 0.7 + rnd() * 0.9});
+  for (let i = 0; i < 900; i++) marks.push({x: rnd() * size, y: rnd() * size, len: 14 + rnd() ** 2.4 * 170, turn: rnd() < 0.8 ? wipe + (rnd() - 0.5) * 0.34 : rnd() * Math.PI, bend: (rnd() - 0.5) * 5, style: `rgba(255,0,0,${0.04 + rnd() * 0.13})`, width: 0.5 + rnd() * 0.9});
+  for (let i = 0; i < 34; i++) marks.push({x: rnd() * size, y: rnd() * size, len: size * (0.22 + rnd() * 0.5), turn: wipe + (rnd() - 0.5) * 0.2, bend: (rnd() - 0.5) * 90, style: `rgba(255,0,0,${0.06 + rnd() * 0.13})`, width: 0.7 + rnd() * 0.9});
   const rings = Array.from({length: 8}, () => ({x: rnd() * size, y: rnd() * size, r: 26 + rnd() * 48, from: rnd() * Math.PI * 2, arc: Math.PI * (0.8 + rnd() * 1.2), width: 1 + rnd() * 2}));
   for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {
     for (const m of marks) {
@@ -257,6 +306,8 @@ function compileProgram(gl, material) {
   return program;
 }
 
+export {NAME_ABOVE};
+
 export class Scene {
   /* isLaid(tab) says whether a tab lies on the table right now, rampOf(owner, clock) how far the light of an object has come on, onDrawn(view) runs after each frame */
   constructor({camera, isLaid, rampOf, material, onDrawn, scans = (/** @type {number} */ _clock) => [], trace, report}) {
@@ -279,6 +330,12 @@ export class Scene {
     this.emitters_ = {};
     this.offsets = {};
     this.seams = {x: new Float32Array(0), y: new Float32Array(0)};
+    /** @type {{text: string, x: number, y: number}[]} */
+    this.names = [];
+    this.namesPainted = '';
+    this.movedAt = -Infinity;
+    this.lastView = '';
+    this.room = {from: [1, 1, 1], to: [1, 1, 1], at: -Infinity};
     /** @type {any[]} */
     this.flashes = [];
     this.lastDraw = 0;
@@ -289,11 +346,24 @@ export class Scene {
     this.pace = new Pace();
     this.rising = null;
     this.riseTimer = 0;
+    this.probeTimer = 0;
+    this.probeFrame = 0;
     this.lastKept = 0;
     this.gpuName = '';
     this.lite = coarse();
     this.liteByDevice = this.lite;
     this.software = false;
+    // for lite, the camera of the last draw, its GPU work still under way, when it began and how long the last finished one took
+    this.drawn = null;
+    this.waiting = null;
+    this.drawBegan = -Infinity;
+    this.drawTook = 0;
+    this.margin = {x: 0, y: 0};
+    this.carried = '';
+    // the share of the render scale in use while the camera moves, the picture it is drawn into, and whether the last draw was such a one
+    this.moveShare = 1;
+    this.target = null;
+    this.wasMoving = false;
   }
 
   start() {
@@ -320,7 +390,7 @@ export class Scene {
       this.liteByDevice = true;
       this.software = true;
       this.share = 0;
-      console.warn(`${new Date().toISOString()} scene: no GPU, ${this.gpuName}, the table is drawn at the lowest scale, half rate, fewer lights`);
+      console.warn(`${wallClock()} scene: no GPU, ${this.gpuName}, the table is drawn at the lowest scale with fewer lights, less often than the frames come, and the browser carries its picture in between`);
     }
     canvas.addEventListener('webglcontextlost', (/** @type {Event} */ e) => {
       if (!this.gl) return;
@@ -336,12 +406,16 @@ export class Scene {
       this.request();
     });
     this.resize();
+    this.probeDisplay();
   }
 
   stop() {
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = 0;
     clearTimeout(this.riseTimer);
+    clearTimeout(this.probeTimer);
+    if (this.probeFrame) cancelAnimationFrame(this.probeFrame);
+    this.probeFrame = 0;
     if (this.busy) this.busy.disconnect();
     if (!this.gl) return;
     const lose = this.gl.getExtension('WEBGL_lose_context');
@@ -351,6 +425,10 @@ export class Scene {
   }
 
   setup(gl) {
+    // a context that came back knows nothing of the draw that was under way
+    this.waiting = null;
+    this.drawn = null;
+    this.target = null;
     const program = compileProgram(gl, this.material);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -365,7 +443,12 @@ export class Scene {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
     const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
     if (anisotropy) gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, 8);
-    for (const name of ['res', 'pixel', 'target', 'camH', 'camF', 'tilt', 'emitters', 'rect', 'tint', 'scans', 'scanRect', 'scanHead', 'scratches', 'seamsX', 'seamsY', 'seamX', 'seamY']) this.uniforms[name] = gl.getUniformLocation(program, name);
+    for (const name of ['res', 'frame', 'pixel', 'target', 'camH', 'camF', 'tilt', 'emitters', 'rect', 'tint', 'scans', 'scanRect', 'scanHead', 'scratches', 'seamsX', 'seamsY', 'seamX', 'seamY', 'motion', 'room', 'names', 'nameRect', 'nameRows']) this.uniforms[name] = gl.getUniformLocation(program, name);
+    gl.uniform1i(this.uniforms.scratches, 0);
+    gl.uniform1i(this.uniforms.nameRows, 1);
+    this.nameTexture = gl.createTexture();
+    this.namesPainted = '';
+    this.paintNames();
   }
 
   /* the highest render scale for this window and screen */
@@ -379,18 +462,90 @@ export class Scene {
     const {gl, canvas} = this;
     if (!gl) return;
     const highest = this.highestRatio(), ratio = Math.min(highest, Math.max(LOWEST_RATIO, highest * this.share));
-    const width = Math.round(innerWidth * ratio), height = Math.round(innerHeight * ratio);
+    const margin = this.lite ? {x: Math.round(innerWidth * LITE_OVER), y: Math.round(innerHeight * LITE_OVER)} : {x: 0, y: 0};
+    const wide = innerWidth + 2 * margin.x, tall = innerHeight + 2 * margin.y, width = Math.round(wide * ratio), height = Math.round(tall * ratio);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
       gl.viewport(0, 0, width, height);
+      this.drawn = null;
+    }
+    if (margin.x !== this.margin.x || margin.y !== this.margin.y) {
+      canvas.style.width = margin.x ? `${wide}px` : '';
+      canvas.style.height = margin.y ? `${tall}px` : '';
+      this.margin = margin;
+      this.drawn = null;
     }
     this.ratio = ratio;
+    this.carry();
     this.request();
   }
 
+  /* Lite draws the table less often than the frames come, a machine without a GPU needs many frames for one draw
+     Between two draws the browser carries the drawn picture along with the camera, and for a flat table the picture of one
+     place and height is the picture of another moved, scaled and tilted, so the lights stay under their objects
+     The reflections of the lamps come right with the next draw */
+  carry() {
+    const {canvas} = this;
+    if (!canvas) return;
+    let transform = '';
+    if (this.lite) {
+      const {x, y} = this.margin, d = this.drawn, c = this.view();
+      transform = !d || (d.x === c.x && d.y === c.y && d.h === c.h && !c.tilt)
+        ? `translate(${-x}px,${-y}px)`
+        : `translate(${innerWidth / 2}px,${innerHeight / 2}px) perspective(${CAMERA_F}px) translate3d(0,0,${CAMERA_F - c.h}px) rotateX(${c.tilt}rad) translate(${d.x - c.x}px,${d.y - c.y}px) scale(${d.h / CAMERA_F}) translate(${-innerWidth / 2 - x}px,${-innerHeight / 2 - y}px)`;
+    }
+    if (transform === this.carried) return;
+    canvas.style.transform = transform;
+    this.carried = transform;
+  }
+
+  /* The camera a draw of lite is made for, the picture is shown for a while after the camera has moved on
+     so it is drawn towards where the camera is heading, as far as the margin past the frame allows, and from the height it is rising to
+     A flight has its goal far away and is drawn where it is */
+  ahead() {
+    const c = this.view(), {goalX, goalY, goalH, travelling} = this.camera;
+    if (travelling) return {...c, tilt: 0};
+    const h = Math.max(c.h, Math.min(goalH, c.h * 2)), k = h / CAMERA_F, reach = (goal, at, most) => at + Math.max(-most, Math.min(most, goal - at));
+    return {x: reach(goalX, c.x, this.margin.x * k), y: reach(goalY, c.y, this.margin.y * k), h, tilt: 0};
+  }
+
+  /* in lite the next draw waits for the GPU to finish the last one and then as long again, so the table never takes more than its share of the machine */
+  mayDraw() {
+    return this.finished() && performance.now() - this.drawBegan >= Math.max(LITE_FRAME_MS * this.pace.scale, this.drawTook * LITE_REST);
+  }
+
+  /* whether the GPU is done with the last draw of lite, how long it took is noted the first time it is */
+  finished() {
+    const {gl} = this;
+    if (!this.waiting) return true;
+    if (!gl || gl.clientWaitSync(this.waiting, 0, 0) === gl.TIMEOUT_EXPIRED) return false;
+    gl.deleteSync(this.waiting);
+    this.waiting = null;
+    this.drawTook = performance.now() - this.drawBegan;
+    return true;
+  }
+
+  /* the end of a draw is looked for on every frame, a table at rest asks for no draw and the time would be noted only with the next movement */
+  watch() {
+    requestAnimationFrame(() => {
+      if (!this.finished()) this.watch();
+    });
+  }
+
   request() {
-    if (!this.frame) this.frame = requestAnimationFrame(now => this.draw(now));
+    if (this.lite) this.carry();
+    if (!this.frame) this.frame = requestAnimationFrame(now => this.own(now));
+  }
+
+  /* A frame the table asked for itself, to fade a light in or to let the grains die out
+     While the camera moves it waits, the step of the camera later in the same frame draws the table through flush */
+  own(now) {
+    if (this.camera.moving || this.camera.travelling) {
+      this.frame = requestAnimationFrame(next => this.own(next));
+      return;
+    }
+    this.draw(now);
   }
 
   /* the camera moved in this frame, so the table draws in it too and does not lag a frame behind what lies on it */
@@ -430,6 +585,52 @@ export class Scene {
     this.request();
   }
 
+  /* the names of the grounds, each {text, x, y} with the top left corner of the name in world units */
+  setNames(names) {
+    if (names.length > SCENE_MAX_NAMES) this.report('scene.names', new Error(`${names.length} names of grounds, the shader takes ${SCENE_MAX_NAMES}, the rest are not drawn`));
+    this.names = names.slice(0, SCENE_MAX_NAMES);
+    this.paintNames();
+    this.request();
+  }
+
+  /* the words go into rows of one texture, drawn again only when a word changed */
+  paintNames() {
+    const {gl} = this, words = this.names.map(name => name.text).join('\n');
+    if (!gl || !this.nameTexture || words === this.namesPainted) return;
+    this.namesPainted = words;
+    const canvas = document.createElement('canvas');
+    canvas.width = NAME_WIDE;
+    canvas.height = NAME_ROW * SCENE_MAX_NAMES;
+    const ctx = canvas.getContext('2d'), family = getComputedStyle(document.documentElement).getPropertyValue('--rostrum-font').trim() || 'sans-serif';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#fff';
+    ctx.font = `300 ${NAME_ROW * 0.62}px ${family}`;
+    ctx.textBaseline = 'middle';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${NAME_ROW * 0.12}px`;
+    this.names.forEach((name, i) => ctx.fillText(name.text.toUpperCase(), 2, NAME_ROW * (i + 0.5), NAME_WIDE - 4));
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.nameTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /* the colour of the light of the room as a share of the lamps, [1, 1, 1] is the room as built, it comes to the new colour slowly */
+  setRoom(colour) {
+    const now = performance.now();
+    this.room = {from: this.roomAt(now), to: colour.slice(0, 3), at: now};
+    this.request();
+  }
+
+  roomAt(now) {
+    const {from, to, at} = this.room, t = Math.min(1, (now - at) / ROOM_MS), eased = t * t * (3 - 2 * t);
+    return from.map((v, i) => v + (to[i] - v) * eased);
+  }
+
   emittersOf(tab) {
     return this.emitters_[tab] || [];
   }
@@ -446,15 +647,21 @@ export class Scene {
   draw(now) {
     this.frame = 0;
     if (!this.gl) return;
-    // a phone draws the table at half the rate of the content that moves over it
-    if (this.lite && now - this.lastDraw < LITE_FRAME_MS) {
+    // a phone or a machine without a GPU draws the table less often than the content that moves over it
+    if (this.lite && !this.mayDraw()) {
       this.request();
       return;
     }
     this.keepUp(now);
-    const {gl, uniforms} = this, cam = this.view(), {rects, tints, used, warming, scanRects, scanHeads, scanning} = this.lights(cam);
-    gl.uniform2f(uniforms.res, this.canvas.width, this.canvas.height);
-    gl.uniform1f(uniforms.pixel, this.ratio);
+    // on the move nobody reads the grain of the table, so a table that misses the rhythm of the display is drawn there with fewer pixels and stretched
+    const part = !this.lite && this.camera.inMotion ? this.moveShare : 1, small = part < 1 ? this.aim(part) : null;
+    const wide = small ? small.width : this.canvas.width, tall = small ? small.height : this.canvas.height;
+    this.wasMoving = this.camera.inMotion;
+    // the picture that is carried between two draws is the one from straight above, the tilt of a flight is given to it by the browser
+    const {gl, uniforms} = this, cam = this.lite ? this.ahead() : this.view(), {rects, tints, used, warming, scanRects, scanHeads, scanning} = this.lights(cam);
+    gl.uniform2f(uniforms.res, wide, tall);
+    gl.uniform2f(uniforms.frame, innerWidth, innerHeight);
+    gl.uniform1f(uniforms.pixel, this.ratio * wide / this.canvas.width);
     gl.uniform3f(uniforms.target, cam.x, cam.y, 0);
     gl.uniform1f(uniforms.camH, cam.h);
     gl.uniform1f(uniforms.camF, CAMERA_F);
@@ -465,13 +672,69 @@ export class Scene {
     gl.uniform1i(uniforms.scans, scanning);
     gl.uniform4fv(uniforms.scanRect, scanRects);
     gl.uniform1fv(uniforms.scanHead, scanHeads);
+    // grains flare only on the move, on a still frame a lone bright point reads as a dead pixel
+    const seen = `${cam.x},${cam.y},${cam.h},${cam.tilt}`, clock = performance.now();
+    if (seen !== this.lastView) {
+      if (this.lastView) this.movedAt = clock;
+      this.lastView = seen;
+    }
+    // lite has no frames to spare for grains that die out and a light of the room that turns slowly
+    const rest = (clock - this.movedAt) / MOTION_MS, motion = this.lite || rest >= 1 ? 0 : 1 - rest * rest * (3 - 2 * rest);
+    const turning = !this.lite && clock - this.room.at < ROOM_MS;
+    gl.uniform1f(uniforms.motion, motion);
+    gl.uniform3fv(uniforms.room, turning ? this.roomAt(clock) : this.room.to);
+    const nameRects = new Float32Array(SCENE_MAX_NAMES * 4);
+    this.names.forEach((name, i) => nameRects.set([name.x, name.y, NAME_HEIGHT * NAME_WIDE / NAME_ROW, NAME_HEIGHT], i * 4));
+    gl.uniform1i(uniforms.names, this.names.length);
+    gl.uniform4fv(uniforms.nameRect, nameRects);
     gl.uniform1i(uniforms.seamsX, this.seams.x.length);
     gl.uniform1i(uniforms.seamsY, this.seams.y.length);
     if (this.seams.x.length) gl.uniform1fv(uniforms.seamX, this.seams.x);
     if (this.seams.y.length) gl.uniform1fv(uniforms.seamY, this.seams.y);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    this.onDrawn(cam);
-    if (warming) this.request();
+    if (small) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, small.buffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, wide, tall, 0, 0, this.canvas.width, this.canvas.height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    }
+    if (this.lite) {
+      this.drawn = cam;
+      this.drawBegan = clock;
+      if (this.waiting) gl.deleteSync(this.waiting);
+      this.waiting = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      this.watch();
+      this.carry();
+    }
+    this.onDrawn(this.view());
+    if (warming || motion > 0 || turning) this.request();
+  }
+
+  /* the smaller picture a moving table is drawn into, made again only when its size changed */
+  aim(part) {
+    const {gl} = this, width = Math.max(1, Math.round(this.canvas.width * part)), height = Math.max(1, Math.round(this.canvas.height * part));
+    let target = this.target;
+    if (!target || target.width !== width || target.height !== height) {
+      if (target) {
+        gl.deleteFramebuffer(target.buffer);
+        gl.deleteTexture(target.texture);
+      }
+      const texture = gl.createTexture(), buffer = gl.createFramebuffer();
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      target = this.target = {buffer, texture, width, height};
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.buffer);
+    gl.viewport(0, 0, width, height);
+    return target;
   }
 
   /* A machine that cannot keep up gets fewer pixels and gets them back when it can, see pace.js
@@ -484,23 +747,76 @@ export class Scene {
       busy: this.lastKept - this.lastBusy < BUSY_MS,
       lite: this.lite,
       atFloor: this.ratio <= LOWEST_RATIO,
-      atTop: this.software || this.ratio >= highest,
+      atTop: this.software || (this.ratio >= highest && this.moveShare >= 1),
       mayLeaveLite: !this.liteByDevice,
+      moved: this.wasMoving,
+      atEase: this.moveShare <= MOVE_FLOOR,
     });
+    if (asked === 'ease') {
+      this.rising = null;
+      this.moveShare = Math.max(MOVE_FLOOR, this.moveShare * MOVE_STEP);
+      console.info(`${wallClock()} scene: the table misses the rhythm of the display on the move, it moves with ${Math.round(this.moveShare * this.moveShare * 100)}% of its pixels and stands with all of them`);
+      return;
+    }
     if (asked === 'lower') {
       this.rising = null;
-      this.share = Math.max(LOWEST_RATIO, this.ratio * LOWER_STEP) / highest;
+      this.share = Math.max(LOWEST_RATIO, this.ratio * this.pace.step) / highest;
       this.resize();
-      console.warn(`${new Date().toISOString()} scene: frames take too long, render scale lowered to ${this.ratio.toFixed(2)}`);
+      console.warn(`${wallClock()} scene: frames take too long, render scale lowered to ${this.ratio.toFixed(2)}`);
     } else if (asked === 'lite') {
-      // fewer pixels were not enough, so the table is drawn as on a phone, with fewer lights at half the rate of the content
+      // fewer pixels were not enough, so the table is drawn as on a phone, with fewer lights and less often than the frames come
       this.rising = null;
       this.lite = true;
-      console.warn(`${new Date().toISOString()} scene: frames still take too long at the lowest render scale, the table is drawn at half rate with fewer lights`);
+      this.resize();
+      console.warn(`${wallClock()} scene: frames still take too long at the lowest render scale, the table is drawn with fewer lights, less often than the frames come, and the browser carries its picture in between`);
     } else if (asked && !this.rising) {
       this.rising = asked;
       this.riseAtRest();
     }
+  }
+
+  /* Ритм екрана міряють порожні кадри, поки стіл не малює і довгих задач немає, бо кадр малювання на повільній машині довший за ритм
+     Міряння, перерване малюванням, довгою задачею чи схованою сторінкою, починається знову на наступному спокої */
+  probeDisplay(wait = REST_MS) {
+    clearTimeout(this.probeTimer);
+    this.probeTimer = setTimeout(() => {
+      if (!this.gl) return;
+      const started = performance.now();
+      if (this.frame || document.hidden || started - this.lastKept < REST_MS || started - this.lastBusy < BUSY_MS) {
+        this.probeDisplay();
+        return;
+      }
+      const drawn = this.lastKept, times = [];
+      const tick = (/** @type {number} */ at) => {
+        this.probeFrame = 0;
+        if (!this.gl) return;
+        if (this.lastKept !== drawn || this.lastBusy >= started || document.hidden) {
+          this.probeDisplay();
+          return;
+        }
+        times.push(at);
+        if (times.length <= PROBE_FRAMES) {
+          this.probeFrame = requestAnimationFrame(tick);
+          return;
+        }
+        this.measured(times.slice(1).map((t, i) => t - times[i]));
+        this.probeDisplay(PROBE_EVERY_MS);
+      };
+      this.probeFrame = requestAnimationFrame(tick);
+    }, wait);
+  }
+
+  measured(gaps) {
+    const before = this.pace.scale;
+    if (!this.pace.display(gaps)) return;
+    console.info(`${wallClock()} scene: the display gives a frame every ${this.pace.period.toFixed(1)} ms, slow and fast frames are counted against it`);
+    // чіткість, знижена за межами частішого екрана, вертається одразу, повільна машина знизить її знову за новими межами
+    if (this.pace.scale <= before || this.software || (this.share >= 1 && (!this.lite || this.liteByDevice))) return;
+    this.rising = null;
+    this.share = 1;
+    if (!this.liteByDevice) this.lite = false;
+    this.resize();
+    console.info(`${wallClock()} scene: the earlier lowering came from limits of a faster display, the table is drawn at render scale ${this.ratio.toFixed(2)} again`);
   }
 
   /* a rise is made once the camera has rested, a sudden change of sharpness on the move would be seen */
@@ -517,12 +833,16 @@ export class Scene {
       this.pace.rose();
       if (asked === 'full') {
         this.lite = false;
-        console.info(`${new Date().toISOString()} scene: frames keep up, the table is drawn at full rate with all lights`);
+        this.resize();
+        console.info(`${wallClock()} scene: frames keep up, the table is drawn at full rate with all lights`);
+      } else if (this.moveShare < 1) {
+        this.moveShare = Math.min(1, this.moveShare / MOVE_STEP);
+        console.info(`${wallClock()} scene: frames keep up, the table moves with ${Math.round(this.moveShare * this.moveShare * 100)}% of its pixels`);
       } else {
         const highest = this.highestRatio();
         this.share = Math.min(highest, this.ratio / LOWER_STEP) / highest;
         this.resize();
-        console.info(`${new Date().toISOString()} scene: frames keep up, render scale raised to ${this.ratio.toFixed(2)}`);
+        console.info(`${wallClock()} scene: frames keep up, render scale raised to ${this.ratio.toFixed(2)}`);
       }
       this.request();
     }, REST_MS);
@@ -548,10 +868,13 @@ export class Scene {
       if (ramp < 1 && ramp > 0) warming = true;
       if (power <= 0) continue;
       // the outline follows the slide of an object that moved or grew
-      const going = r.slide ? 1 - Math.min(1, (clock - r.slide.at) / SLIDE_MS) : 0, left = 1 - (1 - going) ** 3;
+      // the outline goes first and its contents follow, both by the same curve
+      const going = r.slide ? 1 - Math.min(1, (clock - r.slide.at) / SLIDE_MS) : 0, left = 1 - SLIDE_EASE(1 - going);
+      // an outline that grows hurries after the words that are already there
+      const grown = going > 0 && r.slide.dh < 0 ? 1 - SLIDE_EASE(Math.min(1, (1 - going) / GROW_SHARE)) : left;
       if (going > 0) warming = true;
       const off = this.offsets[r.tab];
-      rects.set([r.x + (off ? off.x : 0), r.y + (off ? off.y : 0) + (going > 0 ? r.slide.dy * left : 0), r.w, r.h + (going > 0 ? r.slide.dh * left : 0)], used * 4);
+      rects.set([r.x + (off ? off.x : 0), r.y + (off ? off.y : 0) + (going > 0 ? r.slide.dy * left : 0), r.w, r.h + (going > 0 ? r.slide.dh * grown : 0)], used * 4);
       tints.set([...r.tint.color, (r.tint.edge ? -1 : 1) * r.tint.strength * power], used * 4);
       used++;
     }

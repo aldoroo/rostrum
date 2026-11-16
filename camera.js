@@ -6,14 +6,24 @@ export const CAMERA_F = 2400;
 export const MIN_H = CAMERA_F * 0.72;
 export const MAX_H = CAMERA_F * 3.4;
 
-// the time to cover about two thirds of the remaining way, so the camera eases the same at any refresh rate
+/* The camera follows its goal as a spring that never overshoots, so a turn of the wheel, a new place of the pointer
+   or the release of a drag only bends the way it was already going
+   A softness is the time the camera lags behind a goal that moves evenly */
 const SOFT_MS = 120;
 // following a drag the camera stays close and only smooths the steps of the mouse
 const HAND_MS = 38;
 export const RELEASE_MS = 170;
 const LONGEST_FRAME_MS = 50;
+// within this many pixels of the goal the camera keeps at least this speed in pixels a millisecond and then stands
+// a spring alone barely moves a standing camera in its first frames, so a camera too slow for its way
+// gets at once this share of the speed that covers the way in one softness
+const START_SHARE = 0.6;
+const LAST_PIXELS = 6;
+const LAST_SPEED = 0.03;
 // a long task slows a flight down for a moment, the camera does not jump over the missed time
 const LONGEST_STEP_MS = 34;
+// з prefers-reduced-motion камера стає на ціль одразу, без доїзду й накату після перетягування
+const calm = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export class Camera {
   /* zoneOf(tab) gives the world position of the ground of a tab, tabNow() the open tab, viewport() the size of the frame
@@ -36,6 +46,10 @@ export class Camera {
     this.moving = 0;
     this.softness = SOFT_MS;
     this.lastStep = 0;
+    // the speed of the camera in world units a millisecond
+    this.vx = 0;
+    this.vy = 0;
+    this.vh = 0;
     // during a move the plane may sit between pixels, because rounding to whole pixels would show as jitter
     this.inMotion = false;
     this.travelling = 0;
@@ -63,6 +77,7 @@ export class Camera {
   /* Moves with no easing, a finger allows none
      free skips the limit, for a swipe or a pinch on its way somewhere */
   jump(x, y = this.y, h = this.h, {free = false} = {}) {
+    this.still();
     this.h = this.goalH = h;
     const held = free ? {x, y} : this.limit(x, y);
     this.x = this.goalX = held.x;
@@ -116,10 +131,25 @@ export class Camera {
     this.stop();
   }
 
+  still() {
+    this.vx = 0;
+    this.vy = 0;
+    this.vh = 0;
+  }
+
+  /* at working height the plane rests on whole pixels, a goal between them would end the move with a small jump */
+  wholeGoal() {
+    if (this.goalH !== CAMERA_F) return;
+    const {width, height} = this.viewport();
+    this.goalX = width / 2 - Math.round(width / 2 - this.goalX);
+    this.goalY = height / 2 - Math.round(height / 2 - this.goalY);
+  }
+
   stop() {
     if (this.moving) cancelAnimationFrame(this.moving);
     this.moving = 0;
     this.lastStep = 0;
+    this.still();
     if (this.travelling) cancelAnimationFrame(this.travelling);
     this.travelling = 0;
     const {landed} = this;
@@ -171,31 +201,79 @@ export class Camera {
 
   step(now) {
     this.moving = 0;
-    const dx = this.goalX - this.x, dy = this.goalY - this.y, dh = this.goalH - this.h;
-    if (Math.abs(dx) < 0.3 && Math.abs(dy) < 0.3 && Math.abs(dh) < 0.3 && Math.abs(this.tilt) < 0.001) {
+    const dt = this.lastStep ? Math.min(now - this.lastStep, LONGEST_FRAME_MS) : 16, k = this.scale;
+    let dx = this.x - this.goalX, dy = this.y - this.goalY, dh = this.h - this.goalH;
+    const left = Math.hypot(dx, dy, dh) / k, speed = Math.hypot(this.vx, this.vy, this.vh) / k;
+    if (left <= LAST_SPEED * dt && speed <= LAST_SPEED * 2 && Math.abs(this.tilt) < 0.001) {
       this.x = this.goalX;
       this.y = this.goalY;
       this.h = this.goalH;
       this.tilt = 0;
+      this.still();
       this.inMotion = false;
       this.lastStep = 0;
       this.apply();
       this.onFrame(now);
       return;
     }
-    const dt = this.lastStep ? Math.min(now - this.lastStep, LONGEST_FRAME_MS) : 16, near = 1 - Math.exp(-dt / this.softness);
     this.lastStep = now;
     this.inMotion = true;
-    this.x += dx * near;
-    this.y += dy * near;
-    this.h += dh * near;
-    this.tilt *= 1 - near;
+    if (left < LAST_PIXELS && speed < LAST_SPEED) {
+      // the last pixels at an even small speed straight to the goal
+      const share = Math.min(1, LAST_SPEED * dt / left), pace = left ? LAST_SPEED / left : 0;
+      this.vx = -dx * pace;
+      this.vy = -dy * pace;
+      this.vh = -dh * pace;
+      this.x -= dx * share;
+      this.y -= dy * share;
+      this.h -= dh * share;
+    } else {
+      // a critically damped spring, solved for the whole frame so the way does not depend on the refresh rate
+      const w = 2 / this.softness, fade = Math.exp(-w * dt);
+      const cx = this.vx + w * dx, cy = this.vy + w * dy, ch = this.vh + w * dh;
+      dx += cx * dt;
+      dy += cy * dt;
+      dh += ch * dt;
+      this.x = this.goalX + dx * fade;
+      this.y = this.goalY + dy * fade;
+      this.h = this.goalH + dh * fade;
+      this.vx = (cx - w * dx) * fade;
+      this.vy = (cy - w * dy) * fade;
+      this.vh = (ch - w * dh) * fade;
+    }
+    this.tilt *= Math.exp(-dt / this.softness);
     this.apply();
     this.onFrame(now);
     this.moving = requestAnimationFrame(next => this.step(next));
   }
 
+  /* the push of a start, see START_SHARE */
+  push() {
+    const dx = this.goalX - this.x, dy = this.goalY - this.y, dh = this.goalH - this.h, way = Math.hypot(dx, dy, dh);
+    if (!way) return;
+    const along = (this.vx * dx + this.vy * dy + this.vh * dh) / way, more = START_SHARE * way / this.softness - along;
+    if (more <= 0) return;
+    this.vx += dx / way * more;
+    this.vy += dy / way * more;
+    this.vh += dh / way * more;
+  }
+
   go() {
+    if (calm()) {
+      if (this.moving) cancelAnimationFrame(this.moving);
+      this.moving = 0;
+      this.x = this.goalX;
+      this.y = this.goalY;
+      this.h = this.goalH;
+      this.tilt = 0;
+      this.still();
+      this.inMotion = false;
+      this.lastStep = 0;
+      this.apply();
+      this.onFrame(performance.now());
+      return;
+    }
+    this.push();
     if (!this.moving) this.moving = requestAnimationFrame(now => this.step(now));
   }
 
@@ -212,9 +290,10 @@ export class Camera {
   /* the drag ended, the camera coasts to rest from the speed of the pointer */
   release(vx, vy) {
     this.softness = RELEASE_MS;
-    const held = this.limit(this.goalX - vx * RELEASE_MS, this.goalY - vy * RELEASE_MS);
+    const coast = calm() ? 0 : RELEASE_MS, held = this.limit(this.goalX - vx * coast, this.goalY - vy * coast);
     this.goalX = held.x;
     this.goalY = held.y;
+    this.wholeGoal();
     this.go();
   }
 
@@ -228,11 +307,12 @@ export class Camera {
     this.goalX = held.x;
     this.goalY = held.y;
     this.softness = SOFT_MS;
+    this.wholeGoal();
     this.go();
   }
 
   /* What lies under this point of the frame stays under it while the height changes
-     Position and height ease by the same share per frame, so this holds on every frame of the way */
+     Position and height follow their goals by the same law, so this holds on every frame of the way */
   zoomAt(screenX, screenY, h) {
     const {width, height} = this.viewport(), goal = Math.max(MIN_H, Math.min(MAX_H, h));
     const change = (this.goalH - goal) / CAMERA_F;
@@ -272,6 +352,7 @@ export class Camera {
       }
       this.travelling = 0;
       this.inMotion = false;
+      this.still();
       this.apply();
       const done = this.landed;
       this.landed = null;

@@ -18,15 +18,19 @@ python -m http.server 8090
 
 ## What a visitor can do
 
-- Move the camera by dragging anywhere on the table, with the wheel, or with the arrow keys and PageUp and PageDown. Ctrl and the wheel change its height around the pointer.
+- Move the camera by dragging anywhere on the table, with the wheel, or with the arrow keys and PageUp and PageDown. The arrows stay with a control that uses them (a list, a slider, a calendar, radio buttons) and with a box in focus that can still scroll that way. Ctrl and the wheel change its height around the pointer.
 - Bring the pointer to the top of an object's right edge. A button shows up and opens the menu of that object: move, change size, hold in the frame, scale, copy to the workbench, reset.
+- From the keyboard, Shift+F10 or the menu key opens the menu of the object the focus is in, with the focus on its first row. The arrows walk the rows, Escape closes the menu and gives the focus back. Move and change size started this way go by the arrows, four times as far with Shift, Enter puts the object down, Escape puts it back.
 - Put an object anywhere, at any size, over other objects too. Its neighbours stay where they are. When it reaches past the cell of its tab, the next tabs move away to make room.
 - Walk to another tab by moving the camera there, since all tabs lie on one table. A tab shows when the camera comes near and opens when the middle of the frame stands on it. A press on the rail flies to the tab over the same table.
-- Take snapshots of an arrangement in the settings menu, go back to any of them, or return to the standard one. Each tab keeps its own.
+- Take snapshots of an arrangement in the settings menu, go back to any of them, or return to the standard one. Each tab keeps its own. Where the camera stands plays no part in a snapshot.
+- Bring the pointer to the left edge of the frame for the map of the open tab, or press M to keep it up until M or Escape. A press on the map takes the camera there.
 - Collect objects on the workbench, a tab that starts empty. A copy has its own place and size and keeps updating.
 - Use a phone or a tablet. Below 768 px the page becomes one column. A finger scrolls with inertia, a sideways swipe goes to the next tab, two fingers change the height of the camera, and a tap brings up the button of the object's menu.
 
-Objects draw themselves when first seen, the outline in light, then the forms from largest to smallest, then the words from the largest type. A later update changes only what differs. When a menu or a tip opens, the camera pulls focus to its words and blurs what lies closest to them, so they need no background.
+Objects draw themselves when first seen, the outline in light, then the forms from largest to smallest, then the words from the largest type. Objects just outside the frame are drawn ahead while the camera stands, so the first move on a tab does not pay for their first drawing. When an object is pushed down, its outline goes first and its contents follow by the same curve a moment later. The new part of a grown object shows at once and its outline comes down after it. A later update changes only what differs, also after hours of work, because what a page still shows is remembered longest and places are remembered apart from the rows and cells of tables. When a menu or a tip opens, the camera pulls focus to its words and blurs what lies closest to them, so they need no background.
+
+With `prefers-reduced-motion` the camera stands at its goal at once, with no easing, coast or glide, and a flight lands at once. In Windows high contrast the state drawn by light (the open menu, a pressed facet, the days of a period, the carriage of the rail, the focus of a field) shows as system-colour lines instead. The calendar, the lookup and the selection line keep the focus in the control when Escape closes their list, and a lookup is a combobox with its list for a screen reader. A tab of `<rostrum-table>` is a named region and an object a group named by its first heading.
 
 ## Quick start
 
@@ -72,7 +76,7 @@ Copy these files into a `rostrum` folder next to your page. Each `rostrum-object
 | `place` | `rostrum-tab` | where the tab lies as `column,row`, for example `place="1,0"`. A tab without it takes the next free place in the first row |
 | `name` | `rostrum-object` | stable name, the arrangement is remembered under it |
 | `cols` | `rostrum-object` | width in the standard arrangement, 1 or 2 columns, 2 by default |
-| `lane` | `rostrum-object` | 0 or 1, the lane in the standard arrangement. A lane is two columns wide |
+| `lane` | `rostrum-object` | 0, 1, 2 and on, the lane in the standard arrangement. A lane is two columns wide and the lanes lie side by side |
 
 Inside an object, `data-rostrum-reading` with `data-label` and `data-value` makes a figure that runs through digits when it changes. A `<title>` in an SVG shape becomes a label written on the table.
 
@@ -116,10 +120,13 @@ Everything not listed here may change between versions.
 | `whenCalm()` | a promise for the moment the camera comes to rest. Rendering takes long tasks and they show as jerks on the move |
 | `turn()` | a promise for the turn of whatever renders into a tab. It comes at once at rest and between camera frames on the move |
 | `later(key, work)` | one piece of drawing in its turn. New work for a key replaces work still waiting under it |
-| `holdDrawing(tab, loaded)` | keeps the objects of a tab unseen, outlines included, until the promise `loaded` settles or 6 s after the camera rests, so nothing moves once it is seen. Give the promise from `apply`, let the fetch run during the flight and lay out the answer after `whenCalm()` |
+| `holdDrawing(tab, loaded)` | keeps the objects of a tab unseen, outlines included and with whatever the site adds to the tab meanwhile, until the promise `loaded` settles or 6 s after the camera rests, so nothing moves once it is seen. Give the promise from `apply`, let the fetch run during the flight and lay out the answer after `whenCalm()` |
 | `writeIn(element)` | words a site just changed in place write themselves in |
 | `updating(tabOrElements, loaded)` | use it when a person asks for data again. Objects stand a step back with a point of light running around their edges until the promise settles, then one pass of light goes down them. Do not call it for automatic refreshes |
 | `pointAt(element)` | puts a short light under an element so it can be found again |
+| `roomLight([r, g, b])` | the light of the room as a share of the lamps, `[1, 1, 1]` is the room as built. A site dims or colours it to say something about its own state, the change comes over a second and a half |
+| `drawAgain(element)` | the site hid an object and is about to show it again, it is drawn as the first time when the camera sees it |
+| `drawContent(element)` | all contents of a lit object changed, they are drawn as new under its outline, which stays |
 | `headroom()` | how much the frame covers at its top |
 | `listen(target, type, handler, options)` | adds an event listener that `destroy()` removes |
 | `objectOf(element)` | the object of an element. Its `moveTo(x, y)`, `setSize(w, h)`, `setScale(z)`, `togglePin()` and `reset()` are remembered and laid out as a whole, `zoom` reads the scale |
@@ -146,7 +153,7 @@ The frame dispatches `rostrum:tab` when another tab opens, `rostrum:arranged` wh
 | `redraw(tab)` | a size changed, an arrangement was replaced or a tab came into view for the first time, so what is drawn should be drawn again. It must work for tabs that are not open. A returned promise holds the first drawing of a tab coming into view |
 | `afterLayout(section, rostrum)` | called after the objects of a tab took their places |
 | `surfaces(section)` | what counts as an object in a tab. By default the visible children of the tab |
-| `plan(tab, items)` | the standard place of objects as `[{el, lane, span}]`. By default from `data-rostrum-lane` and `data-rostrum-span` |
+| `plan(tab, items)` | the standard place of objects as `[{el, lane, span, row}]`. `row: true` starts a new row of the lane, level with its lower column, otherwise an object takes the shorter column. By default from `data-rostrum-lane` and `data-rostrum-span` |
 | `ownKey(el)` | the stable name of an object, by default `data-rostrum-name` or the id. An element without a name gets no menu |
 | `sectionTag` | the element a tab is made of, `section` by default |
 | `left`, `top`, `bottom`, `gap` | where objects start in the frame, what stays free at the bottom, the space between objects |
@@ -160,6 +167,7 @@ The frame dispatches `rostrum:tab` when another tab opens, `rostrum:arranged` wh
 | `objectActions` | more rows in the menu of an object, as `[{id, label, when, run}]` |
 | `limit(x, y, rostrum)` | where the camera may go, returns `{x, y}`. By default it goes anywhere |
 | `scene` | `false` leaves the background to the site, the rest works without the table |
+| `groundNames` | `false` leaves the names of the tabs off the table. By default `titleOf(tab)` is cut into the slab above the ground of each tab and reads from high above, at working height it is gone |
 | `material` | colour of the lamps and of the table, as `{lamp, albedo}` |
 | `chrome` | `{viewfinder, lens, maps, settings}`, `false` takes a part of the frame away |
 | `tableMap` | the element for the map of the table, by default it is added to the page |
@@ -171,12 +179,13 @@ The frame dispatches `rostrum:tab` when another tab opens, `rostrum:arranged` wh
 | `report(name, error)` | where errors go, by default the console |
 | `deliverBlackBox(last)` | receives the last events of a session that ended without closing. Without this option nothing is recorded |
 | `wheelIgnore`, `handIgnore` | selectors for where the wheel and a press are left to the page |
+| `controls` | `{scrubbers, switches}`, selectors for the range inputs and the switches the table draws its own way (by default `input[type="range"]` and `[role="switch"]`), `false` leaves them all to the page |
 
 ### Attributes a page can set
 
 | Attribute | Meaning |
 | --- | --- |
-| `data-rostrum-hands-off` | pointer and keys stay with the site here, for a map, a canvas you draw on or a slider |
+| `data-rostrum-hands-off` | pointer and keys stay with the site inside this element, for a map, a canvas you draw on or a slider |
 | `data-rostrum-popup` | marks your own popup. The camera pulls focus to it and its words write themselves out |
 | `data-rostrum-sharp` | on such a popup, a selector looked up in the popup's parent for what must stay readable while it is open |
 | `data-rostrum-about="x y width height"` | on a tip, what it speaks about in shares of the tip's parent. The tip stands beside that and keeps it sharp. Without it the tip follows the pointer |
@@ -205,9 +214,23 @@ The engine does not load these on its own. A page imports what it needs. The opt
 | `facet.js` | `new Facet(host, options)` | a filter as a word with a count. A press shows only these rows, a small word above turns it into the opposite |
 | `selection.js` | `new SelectionLine(host, options)`, `readQuery`, `writeQuery` | a selection typed in words and saved under a name |
 | `lookup.js` | `new Lookup(input, options)` | a field for one exact value that cleans what is typed, offers known values and shows short facts |
-| `charts.js` | `globalThis.ChartCore` | helpers for charts whose marks a page draws itself: scales, ticks, legends, canvas axes, the nearest mark, hover tips |
+| `controls.js` | `dressControls(root, {scrubbers, switches})`, `dressScrubber(input)`, `dressSwitch(el)` | a range input as a scrubber and an on/off control with a knob on springs, see below |
+| `charts.js` | `globalThis.ChartCore` | helpers for charts whose marks a page draws itself: scales, ticks, legends, canvas axes, the nearest mark, hover tips, `column` for a column drawn as lit glass and `swap` for a redraw in which the marks spring to their new places |
+| `diagnose.js` | `await diagnose(rostrum, options)` | a speed check of the table on the machine where it is slow, see below |
+
+`ChartCore.swap(element, markup)` replaces the markup of a chart. A `rect`, `circle`, `line`, `polyline` or `path` that carries the same `data-m` before and after springs from where it stood to where it stands, one place after another from left to right, a new column grows from its foot. Nothing moves on the first drawing, past 1200 marks or with `prefers-reduced-motion`.
 
 `charts.js` is a plain script, load it before your own code. `ChartCore.names` holds the classes it writes, a page sets its own there. `rostrum.css` has a plain look for its classes of the cross line, the legend and the prism, with no specificity so a page restyles them freely.
+
+`diagnose(rostrum)` takes about a minute and a half and resolves to one JSON report. It moves the camera, zooms, moves with a menu open, flies to up to three tabs and back, redraws, scrolls the largest scrolling box and hovers the largest chart, then repeats the motion without the scene, without blur, without glow and without all of them. Meanwhile it records every frame, long animation frames with their scripts, long tasks, interactions, requests, DOM mutations, console errors, the time of every engine method and, when the page was served with `Document-Policy: js-profiling`, a sampled JS profile. The report also holds the GPU and whether it is software, the browser, cores, memory and screen. Options: `scale` squeezes the durations, `flightTabs` picks the tabs to fly to, `free` records the person's own work for that many milliseconds instead of the scenario, `onProgress({index, total, name})` shows the progress, `site()` adds the site's own state. Request URLs keep no parameter values and long numbers in messages become `<n>`. The table is left as it was found.
+
+### Scrubbers and switches
+
+The table draws two controls over what the page already has, so the page keeps its markup, its handlers and its accessibility. `rostrum.dress(root)` dresses what was added outside the plane, the plane itself is dressed whenever its objects are collected. Anything inside `[data-rostrum-plain]` is left alone.
+
+A range input becomes a scrubber, a strip of glass that is lit up to the value, with tick marks, the value at its right end and, with `data-rostrum-label`, a label at its left. A bright bar marks the place of the hand only while the pointer is over the strip, holds it, or the focus is in it. The input itself lies over the strip unseen, so the drag, the arrow keys and the `input` and `change` events are the ones of the browser, and a value the page writes from its code shows at once. `data-rostrum-ticks` sets the number of marks, 0 hides them. The digits of the value follow `step`.
+
+Anything that says on or off through `aria-checked`, `aria-pressed` or `checked` gets a slot with a knob. At a flip the knob grows long toward where it goes, lands with a small bounce and rounds up again, and the slot takes the colour of "on" (`--rostrum-switch-on`) as the knob arrives. The engine only draws, the page flips the state the way it did before. With `prefers-reduced-motion` the knob stands at its place at once.
 
 ## How it is made
 
@@ -217,9 +240,9 @@ The engine does not load these on its own. A page imports what it needs. The opt
 | `object.js` | `RostrumObject` with its name, place, size and scale |
 | `table.js`, `neighbours.js` | the grid of tabs, whose cells grow with what lies on them, and the tabs around the open one |
 | `arrangement.js` | the place of everything on one tab, snapshots |
-| `layout.js` | the standard arrangement, two lanes of two columns |
+| `layout.js` | the standard arrangement, lanes of two columns |
 | `camera.js`, `input.js`, `flight.js` | the camera, the input that moves it, the flight between tabs |
-| `scene.js`, `emitters.js`, `pace.js` | the table as one fragment shader, what gives light on it, when it gets more or fewer pixels |
+| `scene.js`, `emitters.js`, `pace.js` | the table as one fragment shader, what gives light on it, when it gets more or fewer pixels. The table is made of slabs, one under each tab, lit by wide soft panels turned against its joints. Grains of its coat flare only while the camera moves |
 | `focus.js`, `popups.js` | layers of blur around words, and what comes up over the table |
 | `tray.js`, `carry.js`, `settings.js` | the menu of an object, carrying it, the menu of the frame |
 | `workbench.js` | copies. A copy and its original are one element that moves between tabs, so its ids, handlers and loaders stay alive |
@@ -234,6 +257,14 @@ The code is plain JavaScript modules with types checked by the TypeScript compil
 ## Browsers
 
 Rostrum is built and tested on Chromium browsers and has not been tested on others. It needs WebGL2 unless `scene` is `false`, `backdrop-filter` for the focus, CSS nesting and CSS `zoom`. The CSS Custom Highlight API writes out labels, without it they just appear.
+
+The table gives itself fewer pixels when its frames take too long. What counts as too long follows the rhythm of the display, measured from empty frames while the table rests and again every minute. A display or a remote desktop slower than 60 frames a second stretches the limits with it, a faster display tightens them to two thirds. Late frames are weighed against the others, so a movement where every second frame is late lowers the table as surely as a run of late ones. The step down is taken from how late they were, between a half and four fifths of the render scale.
+
+A table that is not slow can still miss frames of a fast display, which shows as small jerks. When about one frame in ten of a movement takes more than a rhythm and a half, the table is drawn on the move into a smaller picture and stretched, down to 0.6 of the render scale. A table that stands is always drawn with all its pixels.
+
+The camera follows its goal as a critically damped spring solved for the whole frame, so its speed has no steps at a turn of the wheel, between two places of the pointer or at the release of a drag, and the way does not depend on the refresh rate. A standing camera gets a push when a goal is set. The last pixels of a move are covered at an even small speed and the goal at working height is a whole pixel, so a move ends without a creep and without a jump.
+
+A machine without a GPU, a phone, and a machine that stays slow at the lowest render scale get the table in lite, with fewer lights, no grains and a draw less often than the frames come. A new draw begins when the GPU has finished the last one and as much time again has passed, so the table never takes more than half of the machine. Between two draws the browser carries the drawn picture along with the camera. The table is flat, so the picture of one place and height is the picture of another moved, scaled and tilted, the lights stay under their objects and the content moves at the full rate of the display. The picture is drawn a little past the frame, towards where the camera is heading and from the height it is rising to. A camera that moved farther than that since the last draw shows the bare background at the edge until the next draw.
 
 Do not animate `clip-path` and `filter` together on anything that can lie under the camera. On Intel Iris Xe the first 3D frame after such an animation kills the tab with `STATUS_BREAKPOINT`.
 

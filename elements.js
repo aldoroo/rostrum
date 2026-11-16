@@ -9,12 +9,46 @@
    Each rostrum-object has its own remembered place, size, scale and menu
    What is inside it is up to the site */
 import {createRostrum} from './index.js';
-import {esc} from './util.js';
+import {esc, wallClock} from './util.js';
 
-class RostrumObjectElement extends HTMLElement {}
-class RostrumTabElement extends HTMLElement {}
+/* ролі елементів задаються через ElementInternals, без атрибутів, які сайт міг поставити сам */
+class RostrumObjectElement extends HTMLElement {
+  constructor() {
+    super();
+    this.internals = this.attachInternals();
+    this.internals.role = 'group';
+  }
+
+  // об'єкт названий своїм заголовком, якщо він є
+  connectedCallback() {
+    const head = this.querySelector('h1,h2,h3,h4,h5,h6');
+    if (!head) return;
+    /** @type {any} */
+    const internals = this.internals;
+    if ('ariaLabelledByElements' in internals) internals.ariaLabelledByElements = [head];
+    else internals.ariaLabel = head.textContent.trim();
+  }
+}
+
+class RostrumTabElement extends HTMLElement {
+  constructor() {
+    super();
+    this.internals = this.attachInternals();
+    this.internals.role = 'region';
+  }
+
+  connectedCallback() {
+    this.internals.ariaLabel = this.getAttribute('title') || this.getAttribute('name') || '';
+  }
+}
 
 class RostrumTableElement extends HTMLElement {
+  constructor() {
+    super();
+    this.internals = this.attachInternals();
+    this.internals.role = 'main';
+  }
+
   disconnectedCallback() {
     // moved within the page it is connected again by the time this runs
     queueMicrotask(() => {
@@ -52,12 +86,13 @@ class RostrumTableElement extends HTMLElement {
     const rail = document.createElement('nav');
     rail.className = 'rostrum-rail';
     rail.innerHTML = names.map(name => `<button type="button" data-tab="${esc(name)}">${esc(titles[name])}</button>`).join('');
-    document.body.append(head, rail);
+    // назва й смуга вкладок стоять перед столом, тож Tab і читач екрана доходять до них першими
+    this.before(head, rail);
     this.head = head;
     this.rail = rail;
     // the workbench is not where a site starts unless it says so
     const asked = this.getAttribute('start'), known = asked === workbench || names.includes(asked);
-    if (asked && !known) console.error(`${new Date().toISOString()} rostrum-table: start="${asked}" names no tab, the first one opens`);
+    if (asked && !known) console.error(`${wallClock()} rostrum-table: start="${asked}" names no tab, the first one opens`);
     this.rostrum = createRostrum({
       frame: this,
       plane,
@@ -95,7 +130,7 @@ class RostrumTableElement extends HTMLElement {
     try {
       return JSON.parse(raw);
     } catch (error) {
-      console.error(`${new Date().toISOString()} rostrum-table: the attribute options is not JSON: ${raw}`, error);
+      console.error(`${wallClock()} rostrum-table: the attribute options is not JSON: ${raw}`, error);
       return {};
     }
   }

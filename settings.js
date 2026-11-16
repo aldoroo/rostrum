@@ -19,12 +19,19 @@ export class Settings {
     this.panel.hidden = true;
     this.panel.innerHTML = '<div class="rostrum-tray-body"></div>';
     document.body.append(this.corner, this.panel);
-    this.corner.addEventListener('click', () => this.toggle(this.panel.hidden));
+    this.corner.addEventListener('click', e => {
+      this.toggle(this.panel.hidden);
+      // відкрите з клавіатури меню бере фокус на перший рядок
+      if (e.detail === 0 && !this.panel.hidden) /** @type {HTMLElement | null} */ (this.panel.querySelector('button'))?.focus({preventScroll: true});
+    });
     this.rostrum.listen(window, 'pointerdown', e => {
       if (targetOf(e).closest && !targetOf(e).closest('#rostrumSettings,#rostrumCorner')) this.toggle(false);
     }, true);
     this.rostrum.listen(window, 'keydown', e => {
-      if (e.key === 'Escape') this.toggle(false);
+      if (e.key !== 'Escape' || this.panel.hidden) return;
+      const inside = this.panel.contains(document.activeElement);
+      this.toggle(false);
+      if (inside) this.corner.focus({preventScroll: true});
     });
     this.panel.addEventListener('change', e => {
       const row = targetOf(e).closest('.rostrum-shot');
@@ -49,7 +56,9 @@ export class Settings {
   render() {
     if (this.panel.hidden) return;
     const {rostrum} = this, {strings, options} = rostrum, arrangement = rostrum.arrangement(rostrum.tab), {shots} = arrangement, flight = rostrum.flightOn;
-    const shotRow = shot => `<div class="rostrum-shot" data-id="${esc(shot.id)}"><input value="${esc(shot.name)}" maxlength="60" aria-label="${esc(strings.shotName)}"><button type="button" data-set="back">${esc(strings.back)}</button><button type="button" data-set="drop" aria-label="${esc(strings.dropShot)}">×</button></div>`;
+    // кнопки кожного знімка названі разом з ним, щоб читач екрана не чув однакових «назад» і «видалити»
+    const shotRow = shot => `<div class="rostrum-shot" data-id="${esc(shot.id)}"><input value="${esc(shot.name)}" maxlength="60" aria-label="${esc(strings.shotName)}"><button type="button" data-set="back" aria-label="${esc(`${strings.back} ${shot.name}`)}">${esc(strings.back)}</button><button type="button" data-set="drop" aria-label="${esc(`${strings.dropShot} ${shot.name}`)}">×</button></div>`;
+    const focused = this.focusKey();
     const looks = options.looks.map(look => `<button type="button" data-set="look" data-look="${esc(look.id)}" aria-pressed="${look.id === options.currentLook()}">${esc(look.label)}</button>`).join('');
     this.panel.firstElementChild.innerHTML = `<button type="button" data-set="standard">${esc(strings.standard)}</button>` +
       (arrangement.previous ? `<button type="button" data-set="previous">${esc(strings.previous)}</button>` : '') +
@@ -59,6 +68,16 @@ export class Settings {
       (options.chrome && options.chrome.maps === false ? '' : `<button type="button" data-set="tableMap" aria-pressed="${rostrum.maps.tableShown}">${esc(strings.tableMap)}</button><button type="button" data-set="tabMap" aria-pressed="${rostrum.maps.tabShown}">${esc(strings.tabMap)}</button>`) +
       options.switches.map(item => `<button type="button" data-set="switch" data-id="${esc(item.id)}" aria-pressed="${!!item.get()}">${esc(item.label)}</button>`).join('') +
       (looks ? `<div class="rostrum-settings-look"><span>${esc(strings.look)}</span>${looks}</div>` : '') + '</div>';
+    if (focused) /** @type {HTMLElement | null} */ (this.panel.querySelector(focused) || this.panel.querySelector('button'))?.focus({preventScroll: true});
+  }
+
+  /* селектор кнопки меню, на якій фокус, щоб перемальоване меню повернуло фокус на неї */
+  focusKey() {
+    const el = /** @type {HTMLElement | null} */ (document.activeElement);
+    if (!el || !this.panel.contains(el) || !el.dataset.set) return null;
+    const row = /** @type {HTMLElement | null} */ (el.closest('.rostrum-shot'));
+    const own = ['id', 'look'].filter(key => el.dataset[key]).map(key => `[data-${key}="${CSS.escape(el.dataset[key])}"]`).join('');
+    return `${row ? `.rostrum-shot[data-id="${CSS.escape(row.dataset.id)}"] ` : ''}[data-set="${CSS.escape(el.dataset.set)}"]${own}`;
   }
 
   /* the whole arrangement is replaced, on the workbench together with the list of what lies there */

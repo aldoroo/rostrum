@@ -6,6 +6,7 @@ import {Arrangement, STANDARD} from '../arrangement.js';
 import {Camera, CAMERA_F, MAX_H, MIN_H, RELEASE_MS} from '../camera.js';
 import {layerStyle, TIP_SHAPE} from '../focus.js';
 import {flightPath} from '../flight.js';
+import {Recall} from '../fx.js';
 import {Pace} from '../pace.js';
 import {besideBox} from '../popups.js';
 import {dateText, parseRange, readDate, readTime, stepField, sumPeriod, sumRange, weeksOf} from '../calendar.js';
@@ -15,6 +16,8 @@ import '../charts.js';
 import {linesOf, ZONE_COLUMN, ZONE_GAP, ZONE_ROW, zonesOf} from '../table.js';
 import {Lanes, lyingOver, measureUnit, reachOf} from '../layout.js';
 import {createStore, esc} from '../util.js';
+import {cleanUrl, frameStats, loafSummary, percentile, profileSummary, sanitize, waitOf, wallClock} from '../diagnose.js';
+import {framePeriod} from '../util.js';
 
 globalThis.requestAnimationFrame = () => 1;
 globalThis.cancelAnimationFrame = () => {};
@@ -45,6 +48,15 @@ test('one column objects share a row, two columns take the row', () => {
   assert.deepEqual(lanes.take(0, 1, 300), {x: 640, y: 0});
   assert.deepEqual(lanes.take(0, 2, 50), {x: 0, y: 340});
   assert.deepEqual(lanes.take(1, 2, 50), {x: 1280, y: 0});
+  assert.equal(lanes.columns, 4);
+  assert.deepEqual(lanes.take(3, 1, 50), {x: 3840, y: 0}, 'a lane can be asked for past the second, the lanes between stay empty');
+  assert.equal(lanes.columns, 8);
+  const rows = new Lanes(600, 40);
+  rows.take(0, 1, 100, true);
+  rows.take(0, 1, 300);
+  assert.deepEqual(rows.take(0, 1, 50, true), {x: 0, y: 340}, 'a new row is level with the lower column');
+  assert.deepEqual(rows.take(0, 1, 50), {x: 640, y: 340}, 'the rest of the row lies beside it');
+  assert.equal(rows.height, 430);
   assert.equal(lanes.height, 430);
 });
 
@@ -562,4 +574,236 @@ test('the pace of the table falls fast, rises slowly and waits longer after a ri
   assert.deepEqual(run(lite, 33, 300, {lite: true, atFloor: true, mayLeaveLite: true}), ['full'], 'lite that came from slowness can end');
   assert.deepEqual(run(new Pace(), 33, 300, {lite: true, atTop: true}), [], 'lite of a device stays');
   assert.deepEqual(run(new Pace(), 33, 300, {lite: true}), ['raise'], 'a device in lite still gets its pixels back');
+});
+
+test('the speed of the camera has no steps and the end of a move does not creep', () => {
+  const cam = camera();
+  cam.jump(5000.4, 3000.7);
+  // кадри екрана на 165 кадрів за секунду, миша дає нове місце рідше, раз на 8 мс
+  let now = 1000, last = cam.x;
+  const speeds = [];
+  const frame = () => {
+    now += 6;
+    cam.step(now);
+    speeds.push((cam.x - last) / 6);
+    last = cam.x;
+  };
+  for (let i = 0; i < 60; i++) {
+    if (i % 4 !== 3) cam.follow(cam.goalX + 16, cam.goalY);
+    frame();
+  }
+  const held = speeds.slice(-20), ripple = (Math.max(...held) - Math.min(...held)) / Math.max(...held);
+  assert.ok(ripple < 0.2, `the speed under an even hand ripples by ${ripple.toFixed(2)} of itself`);
+  const before = speeds.at(-1);
+  cam.release(-2, 0);
+  frame();
+  assert.ok(Math.abs(speeds.at(-1) - before) / before < 0.15, `the release changes the speed from ${before.toFixed(3)} to ${speeds.at(-1).toFixed(3)} in one frame`);
+  let frames = 1;
+  while (cam.inMotion && frames < 1000) {
+    frame();
+    frames += 1;
+  }
+  assert.ok(frames * 6 < 800, `the camera stands ${frames * 6} ms after the release`);
+  for (let i = 1; i < speeds.length; i++) assert.ok(Math.abs(speeds[i] - speeds[i - 1]) < 0.6, `the speed steps by ${Math.abs(speeds[i] - speeds[i - 1]).toFixed(3)} at frame ${i}`);
+  assert.deepEqual([cam.x, cam.y], [cam.goalX, cam.goalY]);
+  assert.equal(Math.abs((500 - cam.x) % 1), 0, 'the plane rests on a whole pixel');
+  assert.deepEqual([cam.vx, cam.vy, cam.vh], [0, 0, 0]);
+  // те, що під курсором, лишається під ним на кожному кадрі зміни висоти
+  const under = () => cam.x + (700 - 500) * cam.h / CAMERA_F;
+  const kept = under();
+  cam.zoomAt(700, 400, cam.goalH * 1.5);
+  for (let i = 0; i < 40; i++) {
+    frame();
+    assert.ok(Math.abs(under() - kept) < 1, `the point under the pointer moved by ${(under() - kept).toFixed(3)}`);
+  }
+});
+
+test('a standing camera starts at once and a camera under way is pushed far less', () => {
+  const cam = camera();
+  cam.jump(5000, 3000);
+  cam.moveTo(cam.goalX, cam.goalY + 120);
+  let now = 1000;
+  for (let i = 0; i < 5; i++) cam.step(now += 6);
+  assert.ok(cam.y - 3000 > 24, `a turn of the wheel moved the camera ${(cam.y - 3000).toFixed(1)} px in 30 ms`);
+  // наступний поворот колеса застає камеру в русі, і швидкість росте лише на третину
+  for (let i = 0; i < 4; i++) cam.step(now += 6);
+  const before = cam.vy;
+  cam.moveTo(cam.goalX, cam.goalY + 120);
+  assert.ok(Math.abs(cam.vy - before) / before < 0.5, `the next turn changed the speed from ${before.toFixed(3)} to ${cam.vy.toFixed(3)} at once`);
+});
+
+test('a table that misses the rhythm of a fast display is asked to move with fewer pixels', () => {
+  const said = (pace, gaps, where = {}) => gaps.map(gap => pace.frame(gap, where)).filter(Boolean);
+  const every = (count, ...gaps) => Array.from({length: count}, (_, i) => gaps[i % gaps.length]);
+  const fast = () => {
+    const pace = new Pace();
+    pace.display(Array(24).fill(1000 / 165));
+    return pace;
+  };
+  const moving = {moved: true, atEase: false, atTop: true};
+  assert.deepEqual(said(fast(), every(200, 12.1, 6, 6, 6, 6), moving), ['ease', 'ease'], 'one frame in five takes two rhythms');
+  assert.deepEqual(said(fast(), every(4000, 12.1, ...Array(19).fill(6)), moving), [], 'one frame in twenty is left alone');
+  assert.deepEqual(said(fast(), every(400, 12.1, 6, 6, 6, 6), {...moving, moved: false}), [], 'frames of a table that stands say nothing about the move');
+  assert.deepEqual(said(fast(), every(400, 12.1, 6, 6, 6, 6), {...moving, atEase: true}), [], 'nothing is left to take');
+  assert.deepEqual(said(new Pace(), every(400, 12.1, 6, 6, 6, 6), moving), [], 'without a measured display nothing is missed');
+  const paused = fast();
+  said(paused, every(40, 12.1, 6, 6, 6, 6), moving);
+  said(paused, [700], moving);
+  assert.deepEqual(said(paused, every(60, 12.1, 6, 6, 6, 6), moving), ['ease'], 'short movements add up through the pauses between them');
+  const sixty = new Pace();
+  sixty.display(Array(24).fill(1000 / 60));
+  assert.deepEqual(said(sixty, every(400, 16.7), moving), [], 'frames in the rhythm of the display are on time');
+});
+
+test('late frames mixed with good ones lower the table and the step down is taken from how late they were', () => {
+  const said = (pace, gaps, where = {}) => gaps.map(gap => pace.frame(gap, where)).filter(Boolean);
+  const every = (count, ...gaps) => Array.from({length: count}, (_, i) => gaps[i % gaps.length]);
+  assert.deepEqual(said(new Pace(), every(46, 40, 16)), ['lower'], 'every second frame late is a slow table');
+  assert.deepEqual(said(new Pace(), every(44, 40, 16)), [], 'and it takes about twice as many frames as a run of late ones');
+  assert.deepEqual(said(new Pace(), every(4000, 40, 16, 16, 16)), [], 'one late frame in four changes nothing');
+
+  const step = gap => {
+    const pace = new Pace();
+    said(pace, every(12, gap));
+    return pace.step;
+  };
+  assert.equal(step(31), 0.8, 'frames a little late take the usual step');
+  assert.ok(Math.abs(step(40) - Math.sqrt(20 / 40)) < 1e-9, 'the render scale goes with the root of the time');
+  assert.equal(step(200), 0.5, 'one step never takes more than half');
+  const mixed = new Pace();
+  said(mixed, every(48, 80, 16));
+  assert.equal(mixed.step, 0.5, 'the good frames between the late ones do not make them look faster');
+});
+
+test('the limits of a slow frame follow a display slower than 60 frames a second and tighten a little on faster ones', () => {
+  const run = (pace, gap, count, where = {}) => {
+    const said = [];
+    for (let i = 0; i < count; i++) {
+      const asked = pace.frame(gap, where);
+      if (asked) said.push(asked);
+    }
+    return said;
+  };
+  const remote = new Pace();
+  // віддалений робочий стіл дає кадр раз на 31,25 мс, з поодиноким довгим кадром серед них
+  assert.equal(remote.display([...Array(23).fill(31.25), 90]), true);
+  assert.equal(remote.period, 31.25);
+  assert.ok(Math.abs(remote.scale - 1.875) < 1e-9, `scale ${remote.scale}`);
+  assert.deepEqual(run(remote, 31.25, 300), ['raise'], 'every frame of the display is fast, none is slow');
+  assert.deepEqual(run(remote, 70, 12), ['lower'], 'a frame that misses the display is still slow');
+  assert.equal(remote.display(Array(24).fill(32)), false, 'a display a little slower changes nothing');
+  assert.ok(Math.abs(remote.scale - 1.875) < 1e-9, `scale ${remote.scale}`);
+
+  const sixty = new Pace();
+  assert.equal(sixty.display(Array(24).fill(1000 / 60)), false);
+  assert.equal(sixty.scale, 1);
+  assert.deepEqual(run(sixty, 40, 12), ['lower'], 'the limits of 60 frames a second stay');
+  // на частішому екрані межі стискаються до двох третин, кадр у два чи три такти 165 Гц ще не повільний, у чотири вже так
+  for (const period of [1000 / 144, 1000 / 165, 1000 / 240]) {
+    const fast = new Pace();
+    assert.equal(fast.display(Array(24).fill(period)), true);
+    assert.ok(Math.abs(fast.scale - 2 / 3) < 1e-9, `scale ${fast.scale}`);
+    assert.deepEqual(run(fast, 18.2, 600, {atTop: true}), [], 'a frame under 20 ms is not slow on a fast display');
+    assert.deepEqual(run(fast, 24.2, 12), ['lower'], 'a frame over 20 ms is slow on a fast display');
+  }
+  const unknown = new Pace();
+  assert.equal(unknown.display([]), false);
+  assert.deepEqual([unknown.period, unknown.scale], [0, 1]);
+  const crawling = new Pace();
+  crawling.display(Array(24).fill(400));
+  assert.equal(crawling.scale, 4, 'the limits stop growing at 15 frames a second');
+});
+
+test('the rhythm of a display is the lower quarter of the gaps and the jank counts against it', () => {
+  assert.equal(framePeriod([16.7, 16.6, 16.7, 50, 16.7, 33.4, 16.6, 16.7]), 16.6);
+  assert.equal(framePeriod([0, -3]), 0);
+  const times = [0, 31.25, 62.5, 93.75, 156.25];
+  assert.equal(frameStats(times, 0, 200, 31.25).jankMs, 31.3, 'only the gap that missed the display is a jank');
+  assert.equal(frameStats(times, 0, 200).jankMs, 89.6, 'against 60 frames a second every gap is a jank');
+  assert.match(wallClock(new Date(2026, 10, 13, 20, 38, 35)), /^2026-11-13T20:38:35[+-]\d\d:\d\d$/);
+});
+
+test('a diagnostic report carries no identifiers in its addresses and messages', () => {
+  assert.equal(cleanUrl('/api/items/3843061444?owner=3843061444&start=2026-11-01'), '/api/items/<id>?owner&start');
+  assert.equal(cleanUrl('http://page/static/rostrum/scene.js'), '/static/rostrum/scene.js');
+  assert.match(cleanUrl('http://['), /^<unparsed url: TypeError/);
+  assert.equal(sanitize('order 3843061444 ticket 7020155500000001 at 12:30'), 'order <n> ticket <n> at 12:30');
+  assert.match(wallClock(new Date(2026, 10, 13, 9, 5, 7)), /^2026-11-13T09:05:07[+-]\d\d:\d\d$/);
+});
+
+test('frame stats count frames, the spread of gaps and the time lost to missed frames', () => {
+  assert.equal(percentile([1, 2, 3, 4, 5], 0.5), 3);
+  assert.equal(percentile([], 0.5), null);
+  const stats = frameStats([0, 16, 33, 50, 150, 166, 400], 0, 166);
+  assert.equal(stats.frames, 6);
+  assert.equal(stats.p50Ms, 17);
+  assert.equal(stats.maxMs, 100);
+  assert.equal(stats.over50, 1);
+  assert.equal(stats.over100, 0);
+  assert.equal(stats.jankMs, 83.3, 'a gap of 100 ms loses all but one frame of it');
+});
+
+test('long frames add up by the script that took them', () => {
+  const script = (fn, ms, layout = 0) => ({type: 'user-callback', invoker: 'FrameRequestCallback', fn, url: '/x.js', at: 10, ms, layout, pause: 0});
+  const entries = [
+    {start: 10, ms: 120, blocking: 70, render: 30, styleLayout: 20, scripts: [script('draw', 60, 15), script('tick', 20)]},
+    {start: 200, ms: 80, blocking: 30, render: 10, styleLayout: 5, scripts: [script('draw', 50)]},
+    {start: 900, ms: 300, blocking: 250, render: 0, styleLayout: 0, scripts: [script('later', 280)]},
+  ];
+  const sum = loafSummary(entries, 0, 500);
+  assert.equal(sum.count, 2);
+  assert.equal(sum.totalMs, 200);
+  assert.equal(sum.scriptMs, 130);
+  assert.equal(sum.scripts[0].script, 'user-callback FrameRequestCallback draw /x.js:10');
+  assert.deepEqual([sum.scripts[0].count, sum.scripts[0].ms, sum.scripts[0].layoutMs], [2, 110, 15]);
+  assert.deepEqual([sum.waitMs, sum.stalls], [30, 0]);
+});
+
+test('a long frame with no work of the page counts as a frame the browser did not give', () => {
+  const idle = {start: 10, ms: 1005, blocking: 0, render: 6, styleLayout: 1, scripts: []};
+  const busy = {start: 2000, ms: 900, blocking: 850, render: 40, styleLayout: 30, scripts: [{type: 'user-callback', invoker: 'x', fn: 'f', url: '/x.js', at: 1, ms: 840, layout: 0, pause: 0}]};
+  assert.equal(waitOf(idle), 999);
+  assert.equal(waitOf(busy), 20);
+  const sum = loafSummary([idle, busy], 0, 5000);
+  assert.deepEqual([sum.stalls, sum.waitMs], [1, 1019]);
+});
+
+test('the profile counts a function once per sample even when it recurses', () => {
+  const trace = {
+    resources: ['http://page/static/rostrum/scene.js?v=1'],
+    frames: [{name: 'draw', resourceId: 0, line: 4, column: 2}, {name: 'lights'}],
+    stacks: [{frameId: 0}, {frameId: 1, parentId: 0}, {frameId: 0, parentId: 1}],
+    samples: [{timestamp: 10, stackId: 2}, {timestamp: 20, stackId: 1}, {timestamp: 30}, {timestamp: 99, stackId: 0}],
+  };
+  const sum = profileSummary(trace, 0, 50, 10);
+  assert.deepEqual([sum.samples, sum.busySamples, sum.busyShare], [3, 2, 0.667]);
+  assert.deepEqual(sum.self.map(r => [r.fn, r.samples]).sort(), [['draw /static/rostrum/scene.js:4:2', 1], ['lights', 1]]);
+  assert.deepEqual(sum.total.map(r => [r.fn, r.samples, r.ms]).sort(), [['draw /static/rostrum/scene.js:4:2', 2, 20], ['lights', 2, 20]]);
+  assert.equal(profileSummary(null, 0, 50), null);
+});
+
+test('the wrappers of the diagnostic stay out of the whole time and their own time is one line', () => {
+  const trace = {
+    resources: ['http://page/static/rostrum/camera.js', 'http://page/static/rostrum/diagnose.js'],
+    frames: [{name: 'tick', resourceId: 0, line: 1, column: 1}, {name: '', resourceId: 1, line: 400, column: 3}, {name: 'step', resourceId: 0, line: 9, column: 1}],
+    stacks: [{frameId: 0}, {frameId: 1, parentId: 0}, {frameId: 2, parentId: 1}],
+    samples: [{timestamp: 1, stackId: 2}, {timestamp: 2, stackId: 1}],
+  };
+  const sum = profileSummary(trace, 0, 10, 10);
+  assert.deepEqual(sum.self.map(r => [r.fn, r.samples]).sort(), [['(the diagnostic itself)', 1], ['step /static/rostrum/camera.js:9:1', 1]]);
+  assert.deepEqual(sum.total.map(r => r.fn).sort(), ['step /static/rostrum/camera.js:9:1', 'tick /static/rostrum/camera.js:1:1']);
+});
+
+test('what a page still shows is forgotten last, a known place outlives a flood of newer keys', () => {
+  const places = new Recall(10);
+  places.set('s|catalog', 1);
+  for (let i = 0; i < 9; i++) places.set(`h|${i}`, 1);
+  assert.equal(places.has('s|catalog'), true, 'a place asked for again becomes the newest');
+  for (let i = 9; i < 14; i++) places.set(`h|${i}`, 1);
+  assert.equal(places.has('s|catalog'), true, 'the place shown again is still known after the limit was passed');
+  assert.equal(places.has('h|0'), false, 'the oldest key nobody asked for goes first');
+  assert.ok(places.size <= 10);
+  places.set('r|reading', 'a');
+  assert.equal(places.get('r|reading'), 'a');
+  assert.equal(places.get('r|missing'), undefined);
 });

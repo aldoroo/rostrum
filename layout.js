@@ -1,4 +1,4 @@
-/* The standard place of objects in lanes of two columns, pure geometry with no DOM
+/* The standard place of objects in lanes of two columns side by side, as many lanes as a tab asks for, pure geometry with no DOM
    An object the user placed by hand still takes its slot here, so its neighbours stay where they are */
 
 function spanWidth(unit, gap, columns) {
@@ -22,24 +22,34 @@ export class Lanes {
     return this.single ? this.unit : spanWidth(this.unit, this.gap, columns);
   }
 
-  /* the next free slot of a lane for an object of one or two columns */
-  take(lane, columns, height) {
+  /* the columns all lanes take together */
+  get columns() {
+    return this.tops.length * 2;
+  }
+
+  /* the next free slot of a lane for an object of one or two columns, row starts a new row level with the lower column */
+  take(lane, columns, height, row = false) {
     if (this.single) {
       const y = this.tops[0][0];
       this.tops[0][0] = y + height + this.gap;
       return {x: 0, y};
     }
-    const inLane = lane === 1 ? 1 : 0, whole = columns >= 2, col = this.tops[inLane];
-    const at = whole ? 0 : col[1] < col[0] - 1 ? 1 : 0;
-    const y = whole ? Math.max(col[0], col[1]) : col[at];
+    const inLane = Math.max(0, Math.floor(lane) || 0);
+    while (this.tops.length <= inLane) this.tops.push([0, 0]);
+    const whole = columns >= 2, col = this.tops[inLane];
+    const at = whole || row ? 0 : col[1] < col[0] - 1 ? 1 : 0;
+    const y = whole || row ? Math.max(col[0], col[1]) : col[at];
     const bottom = y + height + this.gap;
     if (whole) col[0] = col[1] = bottom;
-    else col[at] = bottom;
+    else {
+      col[at] = bottom;
+      if (row) col[1] = y;
+    }
     return {x: inLane * 2 * (this.unit + this.gap) + at * (this.unit + this.gap), y};
   }
 
   get height() {
-    return Math.max(...this.tops[0], ...this.tops[1]);
+    return Math.max(...this.tops.flat());
   }
 }
 

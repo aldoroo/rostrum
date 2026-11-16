@@ -18,18 +18,26 @@ export class Digits {
     if (!count || !/\d/.test(now)) return;
     // the digits that did not change stay still, compared place by place
     const keep = before && before.length === now.length ? [...now].map((ch, i) => before[i] === ch) : null;
-    const task = {el, nodes, count, start: performance.now() + delay, span, keep, laidAt: performance.now(), framesLeft: 2};
+    // поки цифри біжать, читач екрана й копіювання знають, що число ще не справжнє
+    const task = {el, nodes, count, start: performance.now() + delay, span, keep, laidAt: performance.now(), framesLeft: 2, busyWas: el.getAttribute('aria-busy')};
+    el.setAttribute('aria-busy', 'true');
     this.tasks.add(task);
     this.running.set(el, task);
     if (!this.frame) this.frame = requestAnimationFrame(() => this.tick());
+  }
+
+  end(task) {
+    this.tasks.delete(task);
+    this.running.delete(task.el);
+    if (task.busyWas === null) task.el.removeAttribute('aria-busy');
+    else task.el.setAttribute('aria-busy', task.busyWas);
   }
 
   settle(el) {
     const task = this.running.get(el);
     if (!task) return;
     for (const item of task.nodes) if (item.node.data === item.shown) item.node.data = item.final;
-    this.tasks.delete(task);
-    this.running.delete(el);
+    this.end(task);
   }
 
   tick() {
@@ -59,10 +67,7 @@ export class Digits {
           item.shown = out;
         }
       }
-      if (!running) {
-        this.tasks.delete(task);
-        this.running.delete(task.el);
-      }
+      if (!running) this.end(task);
     }
     if (this.tasks.size) this.frame = requestAnimationFrame(() => this.tick());
   }

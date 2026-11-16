@@ -4,6 +4,7 @@ import {Arrangement} from './arrangement.js';
 import {BlackBox} from './blackbox.js';
 import {Camera, CAMERA_F} from './camera.js';
 import {Carry} from './carry.js';
+import {dressControls} from './controls.js';
 import {Emitters} from './emitters.js';
 import {fly} from './flight.js';
 import {Focus} from './focus.js';
@@ -15,12 +16,12 @@ import {Maps} from './maps.js';
 import {Neighbours} from './neighbours.js';
 import {RostrumObject, release, SLIDE_MS} from './object.js';
 import {Popups} from './popups.js';
-import {Scene} from './scene.js';
+import {NAME_ABOVE, Scene} from './scene.js';
 import {Settings} from './settings.js';
 import {linesOf, zonesOf} from './table.js';
 import {Tray} from './tray.js';
 import {Updates} from './updates.js';
-import {coarse, createStore, reducedMotion, targetOf} from './util.js';
+import {coarse, createStore, reducedMotion, targetOf, wallClock} from './util.js';
 import {Workbench} from './workbench.js';
 import {Writing} from './writing.js';
 
@@ -28,6 +29,10 @@ const COMPACT_SIDE = 12;
 const COMPACT_GAP = 16;
 const COMPACT_FOOT = 72;
 const CALM_MS = 180;
+// objects this many half frames away across and down are drawn ahead once the camera has stood this long
+const AHEAD_ACROSS = 1.6;
+const AHEAD_DOWN = 3;
+const AHEAD_REST_MS = 500;
 // a tab whose data take longer than this after the camera has come to rest is drawn without them, its objects may still move when the data arrive
 const HOLD_MOST_MS = 6000;
 // outlines get this long before the frame that lays out the contents of the objects
@@ -56,6 +61,7 @@ const DEFAULTS = {
   compactWidth: 768,
   unit: {},
   scene: true,
+  groundNames: true,
   chrome: {},
   limit: null,
   gap: 44,
@@ -65,6 +71,7 @@ const DEFAULTS = {
   dock: '',
   accents: '',
   wheelIgnore: '',
+  controls: {},
   handIgnore: 'header,button,a,input,select,textarea,summary,label,option,[role="button"]',
   looks: [],
   switches: [],
@@ -81,7 +88,7 @@ const DEFAULTS = {
   plan: (tab, items) => items.map(el => ({el, lane: Number(el.dataset.rostrumLane) || 0, span: Number(el.dataset.rostrumSpan) || 2})),
   ownKey: el => el.dataset.rostrumName || el.id || '',
   tint: () => ({color: [0.52, 0.8, 1], strength: 0.62}),
-  report: (name, error) => console.error(`${new Date().toISOString()} rostrum: ${name}`, error),
+  report: (name, error) => console.error(`${wallClock()} rostrum: ${name}`, error),
   deliverBlackBox: null,
 };
 
@@ -111,7 +118,7 @@ const FX_DEFAULTS = {
 /**
  * @typedef {object} RostrumOptions
  * @property {HTMLElement} frame The element that is the frame of the camera, it stops being a part of the page flow
- * @property {HTMLElement} plane The element that lies on the table and holds one child per tab, id t-NAME
+ * @property {HTMLElement} plane The element that lies on the table and holds one child per tab, id t-NAME, a dialog may lie there too
  * @property {string[]} tabs Names of the tabs, the workbench included
  * @property {string} [start] The tab to open first
  * @property {Record<string, number[]>} [place] Where a tab lies on the table as [column, row], a tab left out takes the next free place of the first row
@@ -121,7 +128,7 @@ const FX_DEFAULTS = {
  * @property {HTMLElement|null} [tableMap] Where the map of the table goes, by default it is added to the page
  * @property {string|null} [workbench] The name of the workbench tab, without it there is no workbench
  * @property {(section: HTMLElement) => HTMLElement[]} [surfaces] What counts as an object in a tab
- * @property {(tab: string, items: HTMLElement[]) => {el: HTMLElement, lane: number, span: number}[]} [plan] The standard place of objects
+ * @property {(tab: string, items: HTMLElement[]) => {el: HTMLElement, lane: number, span: number, row?: boolean}[]} [plan] The standard place of objects
  * @property {(el: HTMLElement) => string} [ownKey] The stable name of an object, its arrangement is remembered under it
  * @property {(el: Element) => {color: number[], strength: number, edge?: boolean}} [tint] The colour and strength of the light of an element, edge lights it from the left edge
  * @property {string} [accents] What inside objects is lit on its own
@@ -140,9 +147,11 @@ const FX_DEFAULTS = {
  * @property {Record<string, string>} [strings] The words of the menus
  * @property {FxOptions} [fx] What is a heading, a reading and a popup on this site
  * @property {string} [wheelIgnore] Where the wheel is left to the page
+ * @property {false | {scrubbers?: string, switches?: string}} [controls] Which range inputs and switches the table draws its own way, see controls.js, false leaves them all to the page
  * @property {number} [compactWidth] Below this width the page is one column, 768 by default
  * @property {{min?: number, max?: number, margin?: number}} [unit] Limits of the width of a column
  * @property {boolean} [scene] false leaves the background to the site with no WebGL table
+ * @property {boolean} [groundNames] false leaves the names of the tabs off the table, they are cut into it above each ground and read from high above
  * @property {{viewfinder?: boolean, lens?: boolean, maps?: boolean, settings?: boolean}} [chrome] false takes a part of the frame away
  * @property {{id: string, label: string, get: () => boolean, set: (on: boolean) => void}[]} [switches] More switches of the site in the menu of the frame
  * @property {(x: number, y: number, rostrum: Rostrum) => {x: number, y: number}} [limit] Where the camera may go
@@ -289,7 +298,7 @@ export class Rostrum {
     }
     // a remembered arrangement may already need more room than a cell
     this.regrid();
-    this.scene.setSeams(linesOf(this.zones));
+    this.layGrid();
     const first = this.groundOf(this.tab);
     if (first) first.classList.add('rostrum-open');
     this.markRail();
@@ -329,6 +338,7 @@ export class Rostrum {
     this.neighbours.stop();
     this.holds.clear();
     clearTimeout(this.restTimer);
+    clearTimeout(this.aheadTimer);
     clearTimeout(this.resizeTimer);
     clearTimeout(this.settleTimer);
     this.lazy.stop();
@@ -442,9 +452,22 @@ export class Rostrum {
     camera.shift(open.x, open.y);
     this.input.shift(open.x, open.y);
     camera.apply();
-    this.scene.setSeams(linesOf(next));
+    this.layGrid();
     this.maps.renderTable();
     this.slideGrounds(going);
+  }
+
+  /* the joints of the table and the names of its grounds follow the grid */
+  layGrid() {
+    const {options, scene} = this;
+    scene.setSeams(linesOf(this.zones));
+    scene.setNames(options.groundNames ? options.tabs.map(tab => ({text: String(options.titleOf(tab) || ''), x: this.zones.get(tab).x, y: this.zones.get(tab).y - NAME_ABOVE})) : []);
+  }
+
+  /* The light of the room as a share of the lamps, [1, 1, 1] is the room as built
+     A site dims or colours it to say something about its own state, the change comes slowly */
+  roomLight(colour) {
+    this.scene.setRoom(colour);
   }
 
   /* only transform animates, and the light moves in the same frame */
@@ -501,7 +524,13 @@ export class Rostrum {
 
   markRail() {
     if (!this.options.rail) return;
-    this.options.rail.querySelectorAll('button[data-tab]').forEach((/** @type {HTMLElement} */ button) => button.classList.toggle('active', button.dataset.tab === this.tab));
+    this.options.rail.querySelectorAll('button[data-tab]').forEach((/** @type {HTMLElement} */ button) => {
+      const open = button.dataset.tab === this.tab;
+      button.classList.toggle('active', open);
+      // відкриту вкладку оголошено й для читача екрана
+      if (open) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
   }
 
   /* a narrow screen has its own arrangement, what was placed on a wide table could stand out of reach of one column */
@@ -549,6 +578,18 @@ export class Rostrum {
   /* the data of a tab or of some elements were requested again, their objects show that until the promise settles */
   updating(target, loaded) {
     this.updates.begin(target, loaded);
+  }
+
+  /* the site hid an object and shows it again, it is drawn again when the camera sees it */
+  drawAgain(el) {
+    this.fx.forget(el);
+    this.sees.unobserve(el);
+    this.sees.observe(el);
+  }
+
+  /* all contents of a lit object changed, they are drawn as new under the outline, which stays */
+  drawContent(el) {
+    this.fx.show(el, 0, true);
   }
 
   pointAt(el) {
@@ -698,8 +739,33 @@ export class Rostrum {
     });
   }
 
+  /* Objects just outside the frame are drawn while the camera stands, so their first repaint stays out of the first frames of a move
+     Each is one piece of lazy work */
+  lightAhead() {
+    clearTimeout(this.aheadTimer);
+    this.aheadTimer = setTimeout(() => {
+      if (!this.section) return;
+      if (this.flight || this.camera.moving || this.camera.travelling || this.lazy.busy) {
+        this.lightAhead();
+        return;
+      }
+      const {camera} = this, {halfW, halfH} = camera.viewBox(), zone = this.zoneOf(this.tab);
+      for (const el of this.options.surfaces(this.section)) {
+        if (this.fx.hasLit(el) || el.closest('.rostrum-held')) continue;
+        const at = this.objectOf(el).world, x = zone.x + at.x, y = zone.y + at.y;
+        if (x > camera.x + halfW * AHEAD_ACROSS || x + at.w < camera.x - halfW * AHEAD_ACROSS || y > camera.y + halfH * AHEAD_DOWN || y + at.h < camera.y - halfH * AHEAD_DOWN) continue;
+        this.lazy.later(el, () => {
+          if (!el.isConnected || this.camera.moving || this.flight) return;
+          this.fx.ignite(el);
+          this.sees.unobserve(el);
+        });
+      }
+    }, AHEAD_REST_MS);
+  }
+
   cameraMoved() {
     this.lastMoved = performance.now();
+    this.lightAhead();
     this.keepPlace();
     this.holdFrame();
     this.scene.request();
@@ -763,10 +829,10 @@ export class Rostrum {
     const placed = steps.map(({object, state}) => object.place(state, lanes));
     const over = new Set(lyingOver(placed));
     for (const p of placed) p.object.el.classList.toggle('rostrum-over', over.has(p));
-    const height = `${lanes.height}px`, width = `${lanes.width(4)}px`;
+    const height = `${lanes.height}px`, width = `${lanes.width(lanes.columns)}px`;
     if (section.style.height !== height) section.style.height = height;
     if (section.style.width !== width) section.style.width = width;
-    this.reaches[tab] = reachOf(placed, lanes.width(4));
+    this.reaches[tab] = reachOf(placed, lanes.width(lanes.columns));
     if (tab === this.tab) {
       this.items = items;
       this.held = placed.filter(p => p.object.key && p.object.pin).map(p => p.object);
@@ -787,14 +853,23 @@ export class Rostrum {
     /** @type {HTMLElement | null} */
     const plate = section.querySelector(`${this.options.dock}.rostrum-on-table`);
     if (!plate || plate.classList.contains('rostrum-pinned')) return;
+    plate.classList.add('rostrum-dock');
     const {camera} = this, object = this.objectOf(plate), k = camera.scale;
     object.dockBy(!this.compact && k <= 1.25 && object.goesAlong ? Math.max(0, (this.options.dockTop - camera.screenOrigin().y) * k) / object.zoom : 0);
   }
 
-  headroom() {
+  /* what the plate of the tab takes from the top of the frame, an object beside the plate has the frame to itself */
+  headroom(beside) {
     /** @type {any} */
     const plate = !this.compact && this.options.dock && this.section && this.section.querySelector(`${this.options.dock}.rostrum-on-table`);
-    return plate && this.objectOf(plate).goesAlong ? Math.max(this.camera.top, this.options.dockTop + plate.offsetHeight + 16) : this.camera.top;
+    if (!plate || !this.objectOf(plate).goesAlong) return this.camera.top;
+    if (beside) {
+      // the plate is not under itself, a tall plate kept its button down at its bottom
+      if (plate.contains(beside)) return this.camera.top;
+      const a = beside.getBoundingClientRect(), b = plate.getBoundingClientRect();
+      if (a.right <= b.left || a.left >= b.right) return this.camera.top;
+    }
+    return Math.max(this.camera.top, this.options.dockTop + plate.offsetHeight + 16);
   }
 
   shapeOf(items) {
@@ -839,6 +914,13 @@ export class Rostrum {
     this.maps.renderTable();
     this.maps.refresh(this.items);
     this.scene.request();
+    this.lightAhead();
+    this.dress();
+  }
+
+  /* draws the scrubbers and switches under root the way of the table, the ones already drawn are left alone */
+  dress(root = this.plane) {
+    if (this.options.controls) dressControls(root, this.options.controls);
   }
 
   collectTab(tab) {

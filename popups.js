@@ -107,7 +107,9 @@ export class Popups {
     const says = host.innerHTML;
     if (this.tipSays !== says) {
       this.tipSays = says;
-      tip.innerHTML = says;
+      // вузли сайту копіюються як є, без повторного розбору HTML, і копія не дублює їхні id
+      tip.replaceChildren(...[...host.childNodes].map(node => node.cloneNode(true)));
+      tip.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
     }
     tip.style.display = 'block';
     this.place();
@@ -201,6 +203,8 @@ export class Popups {
       const title = ours && t.querySelector(':scope>title');
       if (title) {
         t.dataset.tip = title.textContent;
+        // без title точка лишилась би без назви для читача екрана
+        if (!t.hasAttribute('aria-label')) t.setAttribute('aria-label', title.textContent);
         title.remove();
       }
       const text = ours && !e.buttons ? t.dataset.tip : '';
@@ -213,6 +217,10 @@ export class Popups {
       tip.style.display = 'block';
       this.tipAbout = () => t.getBoundingClientRect();
       this.place();
+    });
+    // Escape ховає підказку точки, як будь-яку підказку браузера
+    this.rostrum.listen(window, 'keydown', e => {
+      if (e.key === 'Escape' && !this.tipFrom && tip.style.display !== 'none') this.hideTip();
     });
   }
 }

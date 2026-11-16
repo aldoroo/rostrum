@@ -2,7 +2,7 @@
    A session that ended without a clean close is handed to the page on the next load
    Each browser tab keeps its own record, because another tab still running is no crash
    The record of another tab counts as dead only after a long silence */
-import {targetOf} from './util.js';
+import {targetOf, wallClock} from './util.js';
 
 const SIZE = 80;
 const BEAT_MS = 5000;
@@ -42,7 +42,7 @@ export class BlackBox {
     this.events.push([Math.round(performance.now()), event, String(detail).slice(0, 80), memory]);
     if (this.events.length > SIZE) this.events = this.events.slice(-SIZE);
     try {
-      localStorage.setItem(this.key, JSON.stringify({clean: false, at: new Date().toISOString(), ...this.context(), events: this.events}));
+      localStorage.setItem(this.key, JSON.stringify({clean: false, at: wallClock(), ...this.context(), events: this.events}));
     } catch (error) {
       this.report('blackbox.write', error);
     }
@@ -67,7 +67,7 @@ export class BlackBox {
         continue;
       }
       if (key !== this.key && now - Date.parse(last.at) < SILENT_MS) continue;
-      console.error(`${new Date().toISOString()} black box: an earlier session ended without closing, last events:`, last);
+      console.error(`${wallClock()} black box: an earlier session ended without closing, last events:`, last);
       this.deliver(last);
       localStorage.removeItem(key);
     }
@@ -84,7 +84,7 @@ export class BlackBox {
     this.listen(window, 'pagehide', () => {
       this.closed = true;
       try {
-        localStorage.setItem(this.key, JSON.stringify({clean: true, at: new Date().toISOString()}));
+        localStorage.setItem(this.key, JSON.stringify({clean: true, at: wallClock()}));
       } catch (error) {
         this.report('blackbox.close', error);
       }
