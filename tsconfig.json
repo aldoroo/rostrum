@@ -14,5 +14,5 @@
     "noImplicitThis": true,
     "skipLibCheck": true
   },
-  "include": ["*.js"]
+  "include": ["*.js", "table/*.js", "camera/*.js", "scene/*.js", "frame/*.js", "draw/*.js", "controls/*.js", "pictures/*.js", "charts/*.js", "lib/*.js"]
 }

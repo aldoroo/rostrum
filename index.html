@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en" data-rostrum>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Rostrum: a sci-fi interface engine for the web</title>
+<meta name="description" content="Open source JavaScript engine for sci-fi web interfaces: a page laid out on a WebGL-lit table under a camera. Charts, tables, controls. No dependencies.">
+<link rel="canonical" href="https://aldoroo.github.io/rostrum/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23101820'/%3E%3Cpath d='M6 8h8M6 8v8M26 24h-8M26 24v-8' stroke='%238fd3ff' stroke-width='2.5' fill='none'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Rostrum: a sci-fi interface engine for the web">
+<meta property="og:description" content="A futuristic interface as a scene: blocks of a page are objects on a WebGL-lit table under a camera. No dependencies, no build step.">
+<meta property="og:url" content="https://aldoroo.github.io/rostrum/">
+<meta property="og:image" content="https://aldoroo.github.io/rostrum/demo/rostrum.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="rostrum.css">
+<link rel="stylesheet" href="site/site.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Rostrum",
+  "description": "An open source JavaScript engine for sci-fi interfaces on the web. It turns a page into a table seen through a camera, with objects that can be moved, resized, scaled and pinned on a WebGL-lit table.",
+  "keywords": "sci-fi UI, futuristic interface, FUI, HUD, WebGL, JavaScript library, dashboard, infinite canvas, spatial interface, zoomable UI, no dependencies",
+  "codeRepository": "https://github.com/aldoroo/rostrum",
+  "programmingLanguage": ["JavaScript", "GLSL", "CSS"],
+  "license": "https://opensource.org/licenses/MIT",
+  "runtimePlatform": "Web browser (Chromium, WebGL2)",
+  "author": {"@type": "Person", "name": "aldoroo", "url": "https://github.com/aldoroo"}
+}
+</script>
+</head>
+<body>
+<header class="site-head">
+  <h1>Rostrum</h1>
+  <a href="https://github.com/aldoroo/rostrum">GitHub</a>
+</header>
+<nav class="rostrum-rail" aria-label="Tabs">
+  <button type="button" data-tab="start">Rostrum</button>
+  <button type="button" data-tab="camera">Camera</button>
+  <button type="button" data-tab="scene">Light and speed</button>
+  <button type="button" data-tab="charts">Charts</button>
+  <button type="button" data-tab="data">Tables</button>
+  <button type="button" data-tab="controls">Controls</button>
+  <button type="button" data-tab="popups">Popups</button>
+</nav>
+<main>
+<div class="plane">
+
+<section id="t-start" aria-label="Rostrum">
+  <article class="card" id="hero" data-rostrum-span="2">
+    <h2>A page as a table under a camera</h2>
+    <p>Rostrum is a sci-fi interface engine for the web. It lays your page out on a single WebGL-lit table and shows it through a camera that pans, zooms and flies between tabs. Visitors can move, resize, scale and pin objects or copy them to a workbench, and their layout is saved.</p>
+    <p>Plain ES modules, no dependencies, no build step. This site is built with it, and the numbers below are live.</p>
+    <div class="readings">
+      <div data-rostrum-reading><div data-label>Modules</div><div data-value id="factModules">47</div></div>
+      <div data-rostrum-reading><div data-label>Lines</div><div data-value id="factLines">12 394</div></div>
+      <div data-rostrum-reading><div data-label>Dependencies</div><div data-value>0</div></div>
+      <div data-rostrum-reading><div data-label>Build steps</div><div data-value>0</div></div>
+    </div>
+    <p class="links"><a href="https://github.com/aldoroo/rostrum">GitHub</a> <a href="https://github.com/aldoroo/rostrum#readme">README</a> <a href="demo/">Minimal demo</a></p>
+  </article>
+
+  <article class="card" id="about">
+    <h2>What Rostrum is</h2>
+    <p>An open source JavaScript engine for futuristic interfaces. A page built with it is a scene with world coordinates, a camera, lights and a material, rendered by a WebGL2 fragment shader. The content is still regular HTML, transformed by the same camera matrix, so text can be selected and read by a screen reader.</p>
+    <p>There is no header, sidebar or long scrolling column. Each section is a tab on the table and each block is an object on it. Visitors pan around, zoom by changing the camera height and fly between tabs, like on an infinite canvas, and arrange the objects however they like.</p>
+    <p>It works well for dashboards, monitoring consoles, data tools, portfolios and documentation that should feel like a sci-fi instrument while still being a web page. MIT licensed, plain ES modules, no framework.</p>
+  </article>
+
+  <article class="card" id="look">
+    <h2>Where the look comes from</h2>
+    <p>The inspiration is restrained science fiction, like the screens in a good film about an advanced future. Interfaces there look like precision optical instruments. They are cold, calm and exact, with no acid neon and no aggression.</p>
+    <p>Picture a camera above a dimly lit work table. The scene is dark because the room is dark, but the surface keeps its colour and depth. Text and outlines emit light, lamps reflect softly in the table, and the reflections fade under text to keep it readable.</p>
+    <p>Nothing is purely decorative. Every effect is tied to something the page does anyway: text is typed out, numbers settle digit by digit, a popup blurs what is around it, a refresh sends a light around the object.</p>
+    <p>The name comes from the rostrum camera, a film camera mounted above a table to shoot flat artwork.</p>
+  </article>
+
+  <article class="card" id="box">
+    <h2>What is included</h2>
+    <ul class="keys">
+      <li>Camera: drag, wheel, keyboard, zoom, flights between tabs</li>
+      <li>WebGL2 table: slabs, soft lights, glow from the objects</li>
+      <li>Objects: move, resize, scale, pin, copy to a workbench</li>
+      <li>Layouts saved in the browser, with snapshots</li>
+      <li>Charts: glass bars, tooltips, spring-animated transitions</li>
+      <li>Tables with filters and an autocomplete search field</li>
+      <li>Date range picker with a calendar and time-of-day sliders</li>
+      <li>Glass sliders and toggle switches</li>
+      <li>Popups with a focus-pull blur, dialogs, object menus</li>
+      <li>Text effects: typed-out text, animated numbers</li>
+      <li>Lite mode for phones, weak GPUs and remote desktops</li>
+      <li>HTML-only setup with <code>&lt;rostrum-table&gt;</code> custom elements</li>
+    </ul>
+  </article>
+
+  <article class="card" id="moving">
+    <h2>Controls</h2>
+    <ul class="keys">
+      <li>Drag the table to pan, it coasts when you let go</li>
+      <li>Wheel: scroll vertically, <kbd>Shift</kbd> + wheel: horizontally</li>
+      <li><kbd>Ctrl</kbd> + wheel: zoom at the pointer</li>
+      <li>Arrow keys, <kbd>PageUp</kbd>, <kbd>PageDown</kbd></li>
+      <li>Tab bar at the bottom: fly to a tab</li>
+      <li>Left edge or <kbd>M</kbd>: minimap of the tab</li>
+      <li>Bottom right corner: snapshots, flight and map settings</li>
+      <li>Top of an object's right edge: its menu</li>
+    </ul>
+  </article>
+
+  <article class="card" id="live">
+    <h2>Engine state</h2>
+    <dl class="live">
+      <dt>Camera x</dt><dd data-live="x">0</dd>
+      <dt>Camera y</dt><dd data-live="y">0</dd>
+      <dt>Height</dt><dd data-live="h">1.00</dd>
+      <dt>Open tab</dt><dd data-live="tab">start</dd>
+      <dt>FPS</dt><dd data-live="fps">0</dd>
+      <dt>Render scale</dt><dd data-live="ratio">1.00</dd>
+    </dl>
+  </article>
+
+  <article class="card" id="quickstart">
+    <h2>Quick start</h2>
+<pre><code>import {createRostrum} from './rostrum/index.js';
+
+const rostrum = createRostrum({
+  frame: document.querySelector('main'),
+  plane: document.querySelector('main .plane'),
+  tabs: ['bench', 'overview', 'details'],
+  workbench: 'bench',
+  rail: document.querySelector('nav'),
+});</code></pre>
+    <p class="note">The plane needs one child per tab with the id <code>t-NAME</code>. To skip the code, use the <code>&lt;rostrum-table&gt;</code> elements.</p>
+  </article>
+</section>
+
+<section id="t-camera" aria-label="Camera">
+  <article class="card" id="pinhole">
+    <h2>Pinhole camera</h2>
+    <p>The camera has a target and a height. At height 1.00 the page is positioned on whole pixels with no 3D transform, so text stays crisp. Above that, the page and the table share one perspective transform, applied in the same frame.</p>
+    <label class="field" for="heightRange">Camera height</label>
+    <input type="range" id="heightRange" min="0.72" max="3.4" step="0.01" value="1" data-rostrum-ticks="8">
+  </article>
+
+  <article class="card" id="spring">
+    <h2>Spring</h2>
+    <p>Camera motion is a critically damped spring. Wheel, drag and release inputs blend into one smooth movement at any refresh rate, and a move always ends exactly on a pixel.</p>
+    <dl class="live">
+      <dt>Speed, px/s</dt><dd data-live="speed">0</dd>
+      <dt>To goal, px</dt><dd data-live="left">0</dd>
+    </dl>
+  </article>
+
+  <article class="card" id="flight">
+    <h2>Flights</h2>
+    <p>All tabs live on one table. Clicking a tab flies the camera there: it lifts, tilts and eases in and out. You can also just pan over, and a tab becomes active once the centre of the screen is on it.</p>
+    <p class="buttons"><button type="button" class="act" data-fly="charts">Fly to Charts</button> <button type="button" class="act" data-fly="popups">Fly to Popups</button></p>
+  </article>
+</section>
+
+<section id="t-scene" aria-label="Light and speed">
+  <article class="card" id="shader">
+    <h2>Table shader</h2>
+    <p>A single fragment shader draws a slab under each tab, a few soft lights and the glow of the objects. Reflections fade under text to keep it readable. Tab names are engraved in the slabs and become visible when you zoom out.</p>
+    <dl class="live">
+      <dt>Lights in frame</dt><dd data-live="emitters">0</dd>
+      <dt>Canvas</dt><dd data-live="canvas">0 × 0</dd>
+    </dl>
+  </article>
+
+  <article class="card" id="room">
+    <h2>Room light</h2>
+    <p><code>roomLight([r, g, b])</code>, eased over 1.6 s.</p>
+    <div class="seg" role="group" aria-label="Room light">
+      <button type="button" class="on" data-room="1,1,1">As built</button>
+      <button type="button" data-room="0.6,0.62,0.66">Dim</button>
+      <button type="button" data-room="1.15,0.9,0.7">Warm</button>
+      <button type="button" data-room="0.7,0.95,1.2">Cold</button>
+    </div>
+  </article>
+
+  <article class="card" id="pace">
+    <h2>Pace</h2>
+    <p>The table is rendered as often as the GPU allows, and between renders the browser moves the last image along with the camera. If rendering falls behind, the resolution drops. Phones and machines without a GPU get a lite mode with fewer lights and less frequent renders.</p>
+    <dl class="live">
+      <dt>Display frame, ms</dt><dd data-live="period">0</dd>
+      <dt>Render scale</dt><dd data-live="ratio2">1.00</dd>
+      <dt>Lite</dt><dd data-live="lite">off</dd>
+    </dl>
+  </article>
+</section>
+
+<section id="t-charts" aria-label="Charts">
+  <article class="card" id="sizes" data-rostrum-span="2">
+    <h2>Modules</h2>
+    <p><code>ChartCore.column</code> and <code>ChartCore.swap</code>: each bar keeps its key and springs to its new value.</p>
+    <div class="seg" role="group" aria-label="Measure">
+      <button type="button" class="on" data-measure="lines">Lines</button>
+      <button type="button" data-measure="kb">KB</button>
+    </div>
+    <div class="chart"><div class="plot" id="sizesPlot"></div></div>
+  </article>
+
+  <article class="card" id="frames">
+    <h2>Frames</h2>
+    <p>Time between the last 120 frames. The dashed line is the display refresh interval.</p>
+    <svg class="live-plot" id="framesPlot" viewBox="0 0 600 160" preserveAspectRatio="none" aria-label="Frame gaps">
+      <line class="rhythm" x1="0" x2="600" y1="0" y2="0"/>
+      <polyline points=""/>
+    </svg>
+    <p class="note" data-live="framesNote">collecting frames</p>
+  </article>
+
+  <article class="card" id="points">
+    <h2>Point labels</h2>
+    <p>A <code>&lt;title&gt;</code> inside an SVG shape becomes a label on the table.</p>
+    <svg class="points" viewBox="0 0 600 160" fill="none" stroke="currentColor">
+      <path d="M0 130 L100 98 L200 112 L300 64 L400 78 L500 34 L600 48"/>
+      <g fill="currentColor" stroke="none">
+        <circle cx="100" cy="98" r="6"><title>input.js: drag, wheel and keys become camera goals</title></circle>
+        <circle cx="300" cy="64" r="6"><title>camera.js: the spring, one transform per frame</title></circle>
+        <circle cx="500" cy="34" r="6"><title>scene.js: the table, same camera, same frame</title></circle>
+      </g>
+    </svg>
+  </article>
+</section>
+
+<section id="t-data" aria-label="Tables">
+  <article class="card" id="modules" data-rostrum-span="2">
+    <h2>Files</h2>
+    <p><code>Facet</code> filters, <code>Lookup</code> search, sortable columns.</p>
+    <div class="filters" id="kindFilters"></div>
+    <div class="find"><label for="moduleFind">Find</label> <input id="moduleFind" autocomplete="off" spellcheck="false"></div>
+    <table id="moduleTable">
+      <thead><tr><th data-sort="file">File</th><th>Role</th><th class="n" data-sort="lines">Lines</th><th class="n" data-sort="kb">KB</th><th data-sort="kind">Kind</th></tr></thead>
+      <tbody id="moduleRows"></tbody>
+    </table>
+  </article>
+
+  <article class="card" id="shown">
+    <h2>Shown</h2>
+    <p>Numbers animate when they change, and only the digits that changed move.</p>
+    <div class="readings">
+      <div data-rostrum-reading><div data-label>Files</div><div data-value id="shownFiles">0</div></div>
+      <div data-rostrum-reading><div data-label>Lines</div><div data-value id="shownLines">0</div></div>
+      <div data-rostrum-reading><div data-label>KB</div><div data-value id="shownKb">0</div></div>
+    </div>
+    <p class="buttons"><button type="button" class="act" id="recount">Count again</button></p>
+    <p class="note"><code>updating()</code>: a light circles the object until the promise settles.</p>
+  </article>
+</section>
+
+<section id="t-controls" aria-label="Controls">
+  <article class="card" id="calendar" data-rostrum-span="2">
+    <h2>Period</h2>
+    <p><code>PeriodPicker</code>: type the digits, step them with the wheel or the arrow keys, or drag them. The line shows activity over time, and the calendar lets you pick days and hours. This one uses sample data.</p>
+    <div id="periodHost"></div>
+    <p class="note" id="periodSaid">no period picked</p>
+  </article>
+
+  <article class="card" id="scrubbers">
+    <h2>Scrubbers</h2>
+    <p>A native <code>&lt;input type="range"&gt;</code> under a glass strip. Dragging, keys and events all stay native.</p>
+    <label class="field" for="lampRange">Lamps</label>
+    <input type="range" id="lampRange" min="0.4" max="1.3" step="0.05" value="1">
+    <label class="field" for="countRange">Columns on the Charts tab</label>
+    <input type="range" id="countRange" min="4" max="47" step="1" value="16">
+  </article>
+
+  <article class="card" id="switches">
+    <h2>Switches</h2>
+    <p>Anything with <code>aria-checked</code>, <code>aria-pressed</code> or <code>checked</code> gets a spring-animated knob.</p>
+    <div class="switch-row" role="switch" tabindex="0" aria-checked="true" id="flightSwitch"><span>Flight between tabs</span></div>
+    <div class="switch-row" role="switch" tabindex="0" aria-checked="false" id="liteSwitch"><span>Lite mode</span></div>
+    <div class="switch-row" role="switch" tabindex="0" aria-checked="true" id="namesSwitch"><span>Live numbers</span></div>
+  </article>
+</section>
+
+<section id="t-popups" aria-label="Popups">
+  <article class="card" id="focus">
+    <h2>Focus pull</h2>
+    <p>Popups have no background. The content around them is blurred and their text is typed out.</p>
+    <p class="buttons"><button type="button" class="act" id="popupButton" aria-expanded="false">Open a popup</button></p>
+    <div class="popup" id="popup" data-rostrum-popup hidden>
+      <p>All it takes is a <code>data-rostrum-popup</code> attribute.</p>
+      <p>Press Escape or click elsewhere to close it.</p>
+    </div>
+  </article>
+
+  <article class="card" id="dialogs">
+    <h2>Dialogs</h2>
+    <p>A <code>&lt;dialog&gt;</code> placed on the plane opens above everything else.</p>
+    <p class="buttons"><button type="button" class="act" id="dialogButton">Open a dialog</button></p>
+  </article>
+
+  <article class="card" id="menu">
+    <h2>Object menu</h2>
+    <p>Hover the top of an object's right edge, or press <kbd>Shift</kbd> <kbd>F10</kbd>. The menu can move, resize, scale, pin, copy and reset the object. With the keyboard, the arrows move the object, <kbd>Enter</kbd> drops it and <kbd>Esc</kbd> cancels.</p>
+  </article>
+</section>
+
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <h2 id="dialogTitle">A dialog</h2>
+  <p>It lives on the plane but opens above the viewport. Press Escape to close it.</p>
+  <form method="dialog"><button type="submit" class="act">Close</button></form>
+</dialog>
+
+</div>
+</main>
+<script src="charts/charts.js"></script>
+<script type="module" src="site/site.js"></script>
+</body>
+</html>

@@ -1,15 +1,10 @@
-/* The engine as HTML, for a site with no code of its own
-
-     <rostrum-table storage="my-site." workbench="bench" workbench-title="Workbench">
-       <rostrum-tab name="work" title="Work">
-         <rostrum-object name="about" cols="1">...</rostrum-object>
-       </rostrum-tab>
-     </rostrum-table>
-
-   Each rostrum-object has its own remembered place, size, scale and menu
-   What is inside it is up to the site */
+/* The engine as HTML elements, for a site with no code of its own
+   <rostrum-table> holds <rostrum-tab> elements, each <rostrum-object> has its own remembered place, size, scale and menu
+   rail="top" puts the rail of the tabs beside the title, stops adds a bar of the objects of the open tab */
+import {addGround} from './frame/ground.js';
 import {createRostrum} from './index.js';
-import {esc, wallClock} from './util.js';
+import {Stops} from './frame/stops.js';
+import {esc, wallClock} from './lib/util.js';
 
 /* ролі елементів задаються через ElementInternals, без атрибутів, які сайт міг поставити сам */
 class RostrumObjectElement extends HTMLElement {
@@ -57,6 +52,18 @@ class RostrumTableElement extends HTMLElement {
       this.rostrum = null;
       this.head.remove();
       this.rail.remove();
+      if (this.top) this.top.remove();
+      if (this.ground) this.ground.remove();
+      if (this.stops) {
+        this.stops.destroy();
+        this.stops.bar.remove();
+        this.stops = null;
+        document.documentElement.removeAttribute('data-rostrum-stops');
+      }
+      for (const tab of /** @type {NodeListOf<HTMLElement>} */ (this.plane.querySelectorAll(':scope>rostrum-tab[data-rostrum-title]'))) {
+        tab.setAttribute('title', tab.dataset.rostrumTitle);
+        delete tab.dataset.rostrumTitle;
+      }
       this.append(...this.plane.children);
       this.plane.remove();
     });
@@ -69,7 +76,7 @@ class RostrumTableElement extends HTMLElement {
   }
 
   start() {
-    const tabs = [...this.querySelectorAll(':scope>rostrum-tab')], names = tabs.map(tab => tab.getAttribute('name'));
+    const tabs = /** @type {HTMLElement[]} */ ([...this.querySelectorAll(':scope>rostrum-tab')]), names = tabs.map(tab => tab.getAttribute('name'));
     const place = Object.fromEntries(tabs.filter(tab => tab.hasAttribute('place')).map(tab => [tab.getAttribute('name'), tab.getAttribute('place').split(',').map(Number)]));
     const titles = Object.fromEntries(tabs.map(tab => [tab.getAttribute('name'), tab.getAttribute('title') || tab.getAttribute('name')]));
     const workbench = this.getAttribute('workbench');
@@ -77,6 +84,11 @@ class RostrumTableElement extends HTMLElement {
     const plane = document.createElement('div');
     for (const tab of tabs) {
       tab.id = `t-${tab.getAttribute('name')}`;
+      // the name of a tab is said by the head and the rail, left as a title it would be a tip over everything on the tab
+      if (tab.hasAttribute('title')) {
+        tab.dataset.rostrumTitle = tab.getAttribute('title');
+        tab.removeAttribute('title');
+      }
       plane.append(tab);
     }
     this.prepend(plane);
@@ -87,12 +99,19 @@ class RostrumTableElement extends HTMLElement {
     rail.className = 'rostrum-rail';
     rail.innerHTML = names.map(name => `<button type="button" data-tab="${esc(name)}">${esc(titles[name])}</button>`).join('');
     // назва й смуга вкладок стоять перед столом, тож Tab і читач екрана доходять до них першими
-    this.before(head, rail);
+    const railTop = this.getAttribute('rail') === 'top';
+    if (railTop) {
+      this.top = document.createElement('div');
+      this.top.className = 'rostrum-top';
+      this.top.append(head, rail);
+      this.before(this.top);
+    } else this.before(head, rail);
     this.head = head;
     this.rail = rail;
     // the workbench is not where a site starts unless it says so
     const asked = this.getAttribute('start'), known = asked === workbench || names.includes(asked);
     if (asked && !known) console.error(`${wallClock()} rostrum-table: start="${asked}" names no tab, the first one opens`);
+    const {ground, ...extra} = this.extraOptions();
     this.rostrum = createRostrum({
       frame: this,
       plane,
@@ -112,18 +131,39 @@ class RostrumTableElement extends HTMLElement {
       workbench,
       titleOf: tab => titles[tab],
       strings: workbench ? {workbench: titles[workbench]} : {},
-      plan: (tab, items) => items.map(el => ({el, lane: Number(el.getAttribute('lane')) || 0, span: Number(el.getAttribute('cols')) || 2})),
+      plan: (tab, items) => items.map(el => ({el, lane: Number(el.getAttribute('lane')) || 0, span: Number(el.getAttribute('cols')) || 2,
+        level: el.getAttribute('level') || ''})),
       ownKey: el => (el.localName === 'rostrum-object' && el.getAttribute('name')) || '',
-      ...this.extraOptions(),
+      ...extra,
     });
+    // the rail may stand on a ground of the frame (ground.js)
+    if (ground) this.ground = addGround({edge: railTop ? 'top' : 'bottom', ...(ground === true ? {} : ground)});
     head.textContent = titles[this.rostrum.tab];
+    if (this.hasAttribute('stops')) this.startStops();
     this.rostrum.listen(this, 'rostrum:tab', (/** @type {CustomEvent} */ e) => {
       head.textContent = titles[e.detail.tab];
+      if (this.stops) this.fillStops(e.detail.tab);
     });
     this.dispatchEvent(new CustomEvent('rostrum-ready', {detail: this.rostrum}));
   }
 
-  /* more createRostrum options as JSON in the attribute options */
+  /* the stops of the open tab, one for every object with a title, its stop attribute or its first heading */
+  startStops() {
+    const bar = document.createElement('nav');
+    bar.setAttribute('aria-label', this.getAttribute('stops') || 'Stops');
+    document.body.append(bar);
+    document.documentElement.setAttribute('data-rostrum-stops', '');
+    this.stops = new Stops(bar, {rostrum: this.rostrum});
+    this.fillStops(this.rostrum.tab);
+  }
+
+  fillStops(tab) {
+    const stops = [...this.plane.querySelectorAll(`#t-${CSS.escape(tab)} rostrum-object[name]`)]
+      .map(el => ({title: (el.getAttribute('stop') || el.querySelector('h1,h2,h3,h4,h5,h6')?.textContent || '').trim(), targets: [el]}))
+      .filter(stop => stop.title);
+    this.stops.show(stops.length < 2 ? [] : stops);
+  }
+
   extraOptions() {
     const raw = this.getAttribute('options');
     if (!raw) return {};

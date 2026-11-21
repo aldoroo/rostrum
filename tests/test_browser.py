@@ -242,6 +242,107 @@ def test_the_table_is_drawn_once_in_a_frame_while_the_camera_moves(chromium, dem
     assert page.errors == []
 
 
+def _width_painted_of(page, selector):
+    """How wide the browser paints an object of the table when a word on it changes colour, from the clip of its Paint event in a trace"""
+    cdp = page.context.new_cdp_session(page)
+    events, done = [], []
+    cdp.on("Tracing.dataCollected", lambda data: events.extend(data["value"]))
+    cdp.on("Tracing.tracingComplete", lambda _: done.append(1))
+    cdp.send("Tracing.start", {"transferMode": "ReportEvents", "traceConfig": {"includedCategories": ["devtools.timeline"]}})
+    page.evaluate("""async(selector)=>{
+      const word=document.querySelector(selector).querySelector('h3');
+      word.style.color=word.style.color?'':'rgb(200,120,100)';
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}""", selector)
+    page.wait_for_timeout(200)
+    cdp.send("Tracing.end")
+    for _ in range(200):
+        if done:
+            break
+        page.wait_for_timeout(50)
+    cdp.detach()
+    name = f"id='{selector[1:]}'"
+    clips = [e["args"]["data"]["clip"] for e in events if e.get("name") == "Paint" and e.get("ph") == "X" and name in str(e["args"].get("data", {}).get("nodeName"))]
+    assert clips, [e["args"].get("data", {}).get("nodeName") for e in events if e.get("name") == "Paint"]
+    return max(abs(clip[2] - clip[0]) for clip in clips)
+
+
+@pytest.mark.heavy
+def test_what_lies_under_the_plane_is_painted_whole_so_a_camera_move_paints_nothing_again(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.wait_for_function("rostrum.isCalm", timeout=10000)
+    held = page.evaluate("[rostrum.planeHeld.playState,rostrum.planeHeld.currentTime,getComputedStyle(rostrum.plane).rotate,rostrum.plane.getAnimations().length]")
+    assert held == ["paused", 0, "0deg", 1], held
+    # the browser paints an object with no window around the frame, so a move of the plane leaves nothing to paint
+    assert _width_painted_of(page, "#first") > 10_000_000
+    # the camera writes the transform of the plane itself, so the move reaches the screen
+    page.evaluate("rostrum.camera.jump(rostrum.camera.x+40)")
+    page.evaluate("rostrum.camera.apply()")
+    assert page.evaluate("rostrum.plane.style.transform").startswith("translate(")
+    # without the held animation the same object is painted inside a window that follows the frame, which is what a move pays for
+    page.evaluate("()=>{const held=rostrum.planeHeld;held.oncancel=null;held.cancel();}")
+    page.wait_for_timeout(300)
+    assert 1440 < _width_painted_of(page, "#first") < 100_000
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_animation_held_on_the_plane_comes_back_after_a_page_ends_all_animations(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    state = "[rostrum.planeHeld.playState,rostrum.planeHeld.currentTime,rostrum.plane.getAnimations().length]"
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_timeout(200)
+    assert page.evaluate(state) == ["paused", 0, 1]
+    page.evaluate("document.getAnimations().forEach(a=>a.cancel())")
+    page.wait_for_timeout(200)
+    assert page.evaluate(state) == ["paused", 0, 1]
+    # a table taken off the page leaves nothing on its plane
+    page.evaluate("rostrum.destroy()")
+    assert page.evaluate("[document.querySelector('main .content').getAnimations().length,rostrum.planeHeld]") == [0, None]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_light_of_the_room_asked_for_again_starts_no_turn_and_asks_the_table_for_no_draw(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl"):
+        pytest.skip("no WebGL scene in this browser")
+    told = page.evaluate("""async()=>{
+      const scene=rostrum.scene,wait=ms=>new Promise(r=>setTimeout(r,ms));
+      let asked=0;const request=scene.request.bind(scene);scene.request=()=>{asked++;return request();};
+      rostrum.roomLight([.8,.86,.96]);
+      const turned={asked,at:scene.room.at,to:scene.room.to.join()};
+      await wait(60);
+      asked=0;
+      // a site says its state on a timer, the same colour again and again
+      rostrum.roomLight([.8,.86,.96]);
+      const again={asked,at:scene.room.at};
+      rostrum.roomLight([1,1,1]);
+      const back={asked,later:scene.room.at>turned.at,to:scene.room.to.join()};
+      return {turned,again,back};}""")
+    # a new colour turns the room, the same colour leaves the turn where it was and asks for nothing, the next new colour turns again
+    assert told["turned"]["asked"] >= 1 and told["turned"]["to"] == "0.8,0.86,0.96", told
+    assert told["again"] == {"asked": 0, "at": told["turned"]["at"]}, told
+    assert told["back"]["asked"] >= 1 and told["back"]["later"] and told["back"]["to"] == "1,1,1", told
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_scene_stopped_and_started_again_reports_no_lost_context(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl"):
+        pytest.skip("no WebGL scene in this browser")
+    told = page.evaluate("""async()=>{
+      const scene=rostrum.scene,told=[];
+      scene.report=(name,error)=>told.push(`${name}: ${error.message}`);
+      scene.stop();
+      scene.start();
+      // the old context is lost a moment after stop, by then the new scene is running
+      await new Promise(r=>setTimeout(r,600));
+      return [told,!!scene.gl,document.querySelectorAll('#rostrumCanvas').length];}""")
+    assert told == [[], True, 1], told
+    assert page.errors == []
+
+
 @pytest.mark.heavy
 def test_a_button_of_the_mouse_lost_outside_the_page_does_not_keep_the_camera(chromium, demo_url):
     page = _api_page(chromium, demo_url)
@@ -338,6 +439,29 @@ def test_a_title_cannot_inject_markup_and_a_bad_start_opens_the_first_tab(chromi
     assert errors == []
 
 
+@pytest.mark.heavy
+def test_the_stops_of_a_table_of_elements_name_its_objects_and_leave_with_it(chromium, demo_url):
+    page = chromium.new_context(viewport={"width": 1440, "height": 900}).new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.goto(demo_url, wait_until="load")
+    page.wait_for_selector('rostrum-object[name="now"].rostrum-on-table', timeout=30000)
+    page.evaluate("""()=>{document.querySelector('rostrum-table').remove();
+      document.body.insertAdjacentHTML('beforeend','<rostrum-table storage="s." stops="Places"><rostrum-tab name="a" title="A">'
+        +'<rostrum-object name="o1"><h3>One</h3>x</rostrum-object><rostrum-object name="o2" stop="Two">y</rostrum-object>'
+        +'<rostrum-object name="o3">no title</rostrum-object></rostrum-tab></rostrum-table>');}""")
+    page.wait_for_selector('rostrum-object[name="o2"].rostrum-on-table', timeout=10000)
+    page.wait_for_timeout(400)
+    bar = """(()=>{const bar=document.querySelector('nav.rostrum-stops');return bar&&{label:bar.getAttribute('aria-label'),hidden:bar.hidden,
+      words:[...bar.querySelectorAll('button')].map(b=>b.textContent),lit:bar.querySelectorAll('button.on').length,
+      marked:document.documentElement.hasAttribute('data-rostrum-stops')}})()"""
+    assert page.evaluate(bar) == {"label": "Places", "hidden": False, "words": ["One", "Two"], "lit": 1, "marked": True}
+    page.evaluate("document.querySelector('rostrum-table').remove()")
+    page.wait_for_timeout(100)
+    assert page.evaluate(bar) is None and page.evaluate("document.documentElement.hasAttribute('data-rostrum-stops')") is False
+    assert errors == []
+
+
 def _demo(browser, demo_url):
     page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
     page.errors = []
@@ -386,6 +510,29 @@ def test_the_light_on_a_figure_is_counted_from_the_page_and_does_not_care_where_
     assert all(abs(a - b) < 1.5 for a, b in zip(counted, seen)), (counted, seen)
     page.evaluate("rostrum.camera.tilt=0.15;rostrum.camera.h=5000;rostrum.camera.x+=400;rostrum.camera.apply();")
     assert page.evaluate(place) == counted
+    assert page.errors == []
+
+
+LIGHTS_NOW = """(()=>{const c=rostrum.camera,out=rostrum.scene.lights({x:c.x,y:c.y,h:c.h}),list=rostrum.scene.emittersOf('overview'),
+  plate=list.find(r=>r.kind==='plate'&&r.owner.id==='first'),accent=list.find(r=>r.kind==='accent');
+  const power=r=>{for(let i=0;i<out.used;i++)if(Math.abs(out.rects[i*4]-r.x)<0.5&&Math.abs(out.rects[i*4+2]-r.w)<0.5&&Math.abs(out.rects[i*4+3]-r.h)<0.5)return Math.abs(out.tints[i*4+3]);return 0;};
+  return [power(plate),power(accent)];})()"""
+
+
+@pytest.mark.heavy
+def test_the_glow_of_a_figure_comes_after_the_outline_of_its_object(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    # the figure was found on the page long before its object was drawn, as in a tab held for its data
+    page.evaluate("()=>{rostrum.options.accents='#total';rostrum.collect();for(const k of rostrum.emitters.since.keys())rostrum.emitters.since.set(k,performance.now()-5000);rostrum.collect();}")
+    born = "(ago)=>{rostrum.fx.born.set(document.getElementById('first'),performance.now()-ago);}"
+    # the light of the object came on 300 ms ago: its outline is coming up, the glow of its figure waits
+    page.evaluate(born, 300)
+    plate, glow = page.evaluate(LIGHTS_NOW)
+    assert plate > 0.1 and glow < plate * 0.01, (plate, glow)
+    # the outline is drawn, the glow rises after it
+    page.evaluate(born, 2000)
+    plate, glow = page.evaluate(LIGHTS_NOW)
+    assert plate > 0.1 and glow > 0.1, (plate, glow)
     assert page.errors == []
 
 
@@ -733,7 +880,7 @@ def test_each_map_goes_away_in_the_settings_and_a_map_is_not_there_until_the_poi
 
 def _period_picker(page):
     page.evaluate(
-        """async()=>{const {PeriodPicker}=await import(new URL('../calendar.js',location.href).href);
+        """async()=>{const {PeriodPicker}=await import(new URL('../controls/calendar.js',location.href).href);
           const host=document.createElement('div');document.getElementById('first').prepend(host);window.__picks=[];
           const day=(m,d)=>Date.UTC(2026,m,d)/1000;
           window.__options={load:async()=>({buckets:[{t:day(8,10),values:{n:5,f:1}},{t:day(8,11),values:{n:7}}]}),bar:'n',marks:[{name:'f',color:'red'}],
@@ -754,7 +901,7 @@ _PERIOD_DIGITS = "[...document.querySelectorAll('.rostrum-period-stamp input')].
 def test_a_facet_is_a_word_a_press_shows_these_rows_and_a_small_word_the_opposite(chromium, demo_url):
     page = _api_page(chromium, demo_url)
     page.evaluate(
-        """async()=>{const {Facet}=await import(new URL('../facet.js',location.href).href);
+        """async()=>{const {Facet}=await import(new URL('../controls/facet.js',location.href).href);
           const host=document.createElement('div');host.style.marginLeft='120px';document.getElementById('first').prepend(host);window.__changes=[];
           window.__facet=new Facet(host,{label:'reds',mark:'red',not:'except',format:n=>`#${n}`,
             change:state=>{window.__changes.push(state);window.__facet.setState(state);}});
@@ -785,7 +932,7 @@ def test_a_facet_is_a_word_a_press_shows_these_rows_and_a_small_word_the_opposit
 
 def _selection_line(page):
     page.evaluate(
-        """async()=>{const {SelectionLine,readQuery}=await import(new URL('../selection.js',location.href).href);
+        """async()=>{const {SelectionLine,readQuery}=await import(new URL('../controls/selection.js',location.href).href);
           const host=document.createElement('div');host.style.margin='0 0 0 120px';document.getElementById('first').prepend(host);
           const vocabulary={filters:[{id:'a',word:'red',without:'no red',names:['red']},{id:'f',word:'blue',without:'no blue',names:['blue']}],negatives:['no'],fillers:[],tags:[]};
           window.__on=[];window.__kept=[{name:'one',text:'blue'}];window.__took=[];
@@ -906,7 +1053,7 @@ def test_a_menu_closed_before_its_first_frame_leaves_no_blur_and_scrolls_again(c
 def test_a_lookup_cleans_takes_a_whole_value_and_offers_what_is_known(chromium, demo_url):
     page = _api_page(chromium, demo_url)
     page.evaluate(
-        """async()=>{const {Lookup}=await import(new URL('../lookup.js',location.href).href);
+        """async()=>{const {Lookup}=await import(new URL('../controls/lookup.js',location.href).href);
           const host=document.createElement('div');host.style.margin='0 0 0 120px';const input=document.createElement('input');input.id='who';host.append(input);document.getElementById('first').prepend(host);
           window.__taken=[];window.__acted=[];
           window.__lookup=new Lookup(input,{length:4,clean:text=>text.replace(/\\D/g,''),labels:{clear:'clear'},
@@ -963,24 +1110,59 @@ def test_a_site_adds_its_switches_to_the_menu_of_the_frame(chromium, demo_url):
 def test_the_table_gets_its_pixels_back_when_the_camera_rests(chromium, demo_url):
     page = _api_page(chromium, demo_url)
     feed = """([gap,count])=>{const s=rostrum.scene;for(let i=0;i<count;i++){s.lastBusy=-Infinity;s.keepUp(s.lastDraw+gap);}s.lastDraw=performance.now();}"""
+    took = """([ms,count])=>{const s=rostrum.scene;for(let i=0;i<count;i++){s.lastBusy=-Infinity;s.drawnWhole=true;s.drawTook=ms;s.looks=ms>100?6:0;s.weigh();}}"""
     ratio = "rostrum.scene.ratio"
-    # software rendering stays at its lowest scale whatever the frames say
+    # software rendering stays at its lowest scale whatever the gaps between its draws say
     lowest = page.evaluate(ratio)
     page.evaluate(feed, [8, 300])
     page.wait_for_timeout(700)
     assert page.evaluate(ratio) == lowest
-    # the same page as on a machine with a GPU, which SwiftShader is not
-    page.evaluate("()=>{const s=rostrum.scene;s.software=false;s.liteByDevice=false;s.lite=false;s.share=1;s.resize();}")
+    # the same page as on a machine with a GPU, which SwiftShader is not: such a table is weighed by the time its draws take
+    page.evaluate("()=>{const s=rostrum.scene;s.software=false;s.liteByDevice=false;s.lite=false;s.share=1;s.resize();s.weigh=Object.getPrototypeOf(s).weigh;}")
     top = page.evaluate(ratio)
-    page.evaluate(feed, [40, 12])
+    page.evaluate(took, [150, 5])
     fallen = page.evaluate(ratio)
-    assert fallen < top
-    page.evaluate(feed, [8, 300])
-    assert page.evaluate(ratio) == fallen, "it does not rise while the camera moves"
+    assert fallen == pytest.approx(top * 0.8)
+    page.evaluate(took, [20, 50])
+    page.wait_for_timeout(700)
+    assert page.evaluate(ratio) == fallen, "fifty quick draws are not enough"
+    page.evaluate("rostrum.scene.lastKept=performance.now()")
+    page.evaluate(took, [20, 12])
+    assert page.evaluate(ratio) == fallen, "it does not rise while the table is drawing"
     page.wait_for_function(f"{ratio}>{fallen}", timeout=5000)
-    # униз стіл іде одним кроком за мірою запізнення, вгору звичними кроками
     assert page.evaluate(ratio) == pytest.approx(min(top, fallen / 0.8))
     assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_site_of_the_engine_lays_out_every_tab_and_fills_its_numbers(chromium, demo_url):
+    context = chromium.new_context(viewport={"width": 1440, "height": 900})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.goto(demo_url.replace("demo/index.html", "index.html"), wait_until="load")
+    page.wait_for_function("window.rostrum&&document.querySelector('#hero.rostrum-on-table')", timeout=30000)
+    # текст сайту лежить у самому HTML, тож пошуковик читає його й без рушія
+    assert "a page as a table under a camera" in page.evaluate("document.querySelector('#hero h2').textContent").lower()
+    for tab in ("camera", "scene", "charts", "data", "controls", "popups"):
+        page.click(f'nav button[data-tab="{tab}"]', no_wait_after=True)
+        page.wait_for_function(f"rostrum.tab==='{tab}'&&!rostrum.flight", timeout=20000)
+        assert page.evaluate(f"document.querySelectorAll('#t-{tab} > .card.rostrum-on-table').length") >= 2, tab
+    assert page.evaluate("document.querySelectorAll('#sizesPlot rect[data-m]').length") >= 16
+    assert page.evaluate("document.querySelectorAll('#moduleRows tr').length") == 47
+    assert page.evaluate("document.querySelectorAll('.rostrum-scrubber').length") == 3
+    assert page.evaluate("document.querySelectorAll('.rostrum-switch').length") == 3
+    # заголовок сортує за собою, другий натиск обертає порядок, третій вертає порядок джерела
+    first = "(()=>{document.querySelector('#moduleTable th[data-sort=lines]').click();return document.querySelector('#moduleRows tr').dataset.file})()"
+    assert [page.evaluate(first) for _ in range(3)] == ["index.js", "charts/shares.js", "index.js"]
+    assert page.evaluate("document.querySelector('#moduleTable th[data-sort=lines]').hasAttribute('aria-sort')") is False
+    assert page.evaluate("document.querySelectorAll('#periodHost.rostrum-period input[data-part]').length") == 10
+    assert " to " in page.evaluate("document.getElementById('periodSaid').textContent")
+    page.click('nav button[data-tab="start"]', no_wait_after=True)
+    page.wait_for_function("rostrum.tab==='start'&&!rostrum.flight", timeout=20000)
+    page.wait_for_function("document.querySelector('[data-live=\"tab\"]').textContent==='start'", timeout=5000)
+    assert errors == []
+    context.close()
 
 
 @pytest.mark.heavy
@@ -1016,35 +1198,6 @@ def test_a_range_input_becomes_a_scrubber_and_a_switch_gets_a_knob_that_follows_
 
 
 @pytest.mark.heavy
-def test_a_table_that_misses_the_rhythm_moves_with_fewer_pixels_and_stands_with_all(chromium, demo_url):
-    page = _api_page(chromium, demo_url)
-    if not page.evaluate("!!rostrum.scene.gl"):
-        pytest.skip("no WebGL scene in this browser")
-    # та сама сторінка, що на машині з GPU, і стіл уже попросили рухатись із меншою часткою пікселів
-    seen = page.evaluate("""async()=>{
-      const s=rostrum.scene,gl=s.gl,blit=gl.blitFramebuffer.bind(gl),draw=s.draw.bind(s),draws=[];
-      s.software=false;s.liteByDevice=false;s.lite=false;s.share=1;s.resize();s.carry();s.keepUp=()=>{};s.moveShare=0.6;
-      let blits=0;
-      gl.blitFramebuffer=(...a)=>{blits+=1;draws.at(-1).to=[a[2],a[3],a[6],a[7]];blit(...a)};
-      s.draw=now=>{draws.push({moving:rostrum.camera.inMotion,to:null});draw(now)};
-      rostrum.camera.moveTo(rostrum.camera.goalX+300,rostrum.camera.goalY+80);
-      await new Promise(r=>setTimeout(r,1500));
-      const px=new Uint8Array(4);
-      s.draw(performance.now());
-      gl.readPixels(s.canvas.width>>1,s.canvas.height>>1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
-      return {draws,blits,canvas:[s.canvas.width,s.canvas.height],lit:px[0]+px[1]+px[2],error:gl.getError()};}""")
-    moving = [d for d in seen["draws"] if d["moving"]]
-    still = [d for d in seen["draws"] if not d["moving"]]
-    assert len(moving) > 5 and still
-    wide, tall = seen["canvas"]
-    for draw in moving:
-        assert draw["to"] == [round(wide * 0.6), round(tall * 0.6), wide, tall]
-    assert all(draw["to"] is None for draw in still), "a table that stands is drawn with all its pixels"
-    assert seen["lit"] > 0 and seen["error"] == 0
-    assert page.errors == []
-
-
-@pytest.mark.heavy
 def test_a_slow_table_is_carried_with_the_camera_between_two_draws(chromium, demo_url):
     page = _api_page(chromium, demo_url)
     if not page.evaluate("!!rostrum.scene.gl"):
@@ -1056,7 +1209,8 @@ def test_a_slow_table_is_carried_with_the_camera_between_two_draws(chromium, dem
     rest = page.evaluate(box)
     # стіл малюється за край кадру, щоб камері було що показати між двома малюваннями
     assert rest[0] < 0 and rest[1] < 0 and rest[2] > 1440 and rest[3] > 900
-    assert rest[0] * 2 + rest[2] == pytest.approx(1440) and rest[1] * 2 + rest[3] == pytest.approx(900)
+    # запас це цілі пікселі полотна, у пікселях сторінки він дробовий, і браузер округлює розмір полотна до 1/64 пікселя
+    assert rest[0] * 2 + rest[2] == pytest.approx(1440, abs=0.05) and rest[1] * 2 + rest[3] == pytest.approx(900, abs=0.05)
     # поки малювання зупинене, картинку з місця, де її намалювали, несе браузер
     page.evaluate("()=>{const s=rostrum.scene;s.held=s.mayDraw;s.mayDraw=()=>false;rostrum.camera.moveTo(rostrum.camera.goalX+90,rostrum.camera.goalY-40);}")
     page.wait_for_function("!rostrum.camera.moving", timeout=10000)
@@ -1075,9 +1229,210 @@ def test_a_slow_table_is_carried_with_the_camera_between_two_draws(chromium, dem
     page.evaluate("()=>{const s=rostrum.scene;s.mayDraw=s.held;s.request();}")
     page.wait_for_function("(()=>{const s=rostrum.scene,c=rostrum.camera;return s.drawn&&s.drawn.x===c.x&&s.drawn.h===c.h})()", timeout=10000)
     assert page.evaluate(box) == pytest.approx(rest, abs=0.5)
-    # стіл, що вийшов з повільного режиму, знову займає рівно кадр
+    # стіл, що вийшов з повільного режиму, далі переноситься між малюваннями зі своїм запасом
     page.evaluate("()=>{const s=rostrum.scene;s.lite=false;s.resize();}")
-    assert page.evaluate(box) == pytest.approx([0, 0, 1440, 900], abs=0.5)
+    out = page.evaluate(box)
+    assert out[0] < 0 and out[1] < 0 and out[0] * 2 + out[2] == pytest.approx(1440, abs=0.05) and out[1] * 2 + out[3] == pytest.approx(900, abs=0.05)
+    assert page.errors == []
+
+
+# the test browser has no GPU and the table would go to lite, these tests are about the table of a machine with one
+WITH_GPU = "()=>{const s=rostrum.scene;s.lite=false;s.liteByDevice=false;s.software=false;s.share=1;s.keepUp=()=>{};s.weigh=()=>{};s.resize();}"
+CANVAS_BOX = "(()=>{const r=rostrum.scene.canvas.getBoundingClientRect();return [r.left,r.top,r.width,r.height]})()"
+DRAWS_IN_A_MOVE = """async()=>{
+  const s=rostrum.scene,gl=s.gl,draw=gl.drawArrays.bind(gl),cam=rostrum.camera,x0=cam.goalX;
+  let draws=0,frames=0,whole=0,off=0;
+  gl.drawArrays=(...a)=>{draws+=1;draw(...a)};
+  await new Promise(done=>{const tick=()=>{frames+=1;
+    if(s.drawnWhole)whole+=1;
+    // the middle of the drawn place stands where the camera sees that place, whatever the camera did since the draw
+    if(s.drawn&&s.drawnWhole){const r=s.canvas.getBoundingClientRect(),k=cam.h/2400;off=Math.max(off,Math.abs(r.left+r.width/2-(720+(s.drawn.x-cam.x)/k)));}
+    if(frames>45){done(null);return;}
+    cam.follow(x0+6*frames,cam.goalY);requestAnimationFrame(tick);};requestAnimationFrame(tick);});
+  delete gl.drawArrays;
+  return [draws,frames,whole,off];}"""
+
+
+@pytest.mark.heavy
+def test_a_table_with_a_gpu_is_carried_between_draws_on_the_move_and_drawn_in_the_frame_at_rest(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl"):
+        pytest.skip("no WebGL scene in this browser")
+    page.evaluate(WITH_GPU)
+    page.wait_for_function("rostrum.scene.drawn&&!rostrum.scene.waiting&&!rostrum.camera.moving", timeout=10000)
+    page.wait_for_timeout(300)
+    rest = page.evaluate(CANVAS_BOX)
+    # the canvas reaches past the frame on every side by the same margin, a standing table is drawn in the frame alone and not carried
+    assert rest[0] < -50 and rest[1] < -30 and rest[0] * 2 + rest[2] == pytest.approx(1440, abs=0.01) and rest[1] * 2 + rest[3] == pytest.approx(900, abs=0.01)
+    assert page.evaluate("rostrum.scene.drawnWhole") is False
+    draws, frames, whole, off = page.evaluate(DRAWS_IN_A_MOVE)
+    # on the move the table is drawn with its margin and less often than the frames come, in between the browser carries the picture
+    assert frames > 40 and 0 < draws < frames - 5 and whole > frames / 2, (draws, frames, whole)
+    assert off < 1, off
+    # the table that came to rest is drawn where the camera stands and the canvas is back in its place
+    page.wait_for_function("(()=>{const s=rostrum.scene,c=rostrum.camera;return !c.moving&&!s.waiting&&s.drawn&&s.drawn.x===c.x&&!s.drawnWhole})()", timeout=10000)
+    assert page.evaluate(CANVAS_BOX) == pytest.approx(rest, abs=0.01)
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_without_a_gpu_nothing_is_blurred_a_menu_darkens_its_field_and_a_moving_table_is_drawn_seldom(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl&&rostrum.scene.software"):
+        pytest.skip("this browser has a GPU or no WebGL scene")
+    assert page.evaluate("document.documentElement.hasAttribute('data-rostrum-software')")
+    alpha = r"(c=>Number((c.match(/\/\s*([\d.]+)/)||[0,1])[1]))"
+    page.evaluate("rostrum.tray.show(rostrum.objectOf(document.querySelector('#first')))")
+    page.wait_for_function("document.querySelectorAll('.rostrum-focus').length>=2", timeout=10000)
+    page.wait_for_timeout(400)
+    layers = page.evaluate(f"[...document.querySelectorAll('.rostrum-focus')].map(el=>{{const c=getComputedStyle(el);return [c.backdropFilter,{alpha}(c.backgroundColor)];}})")
+    # the layers of the field are there, none blurs what lies behind it and each darkens it, the innermost the most
+    assert all(blur == "none" for blur, _ in layers), layers
+    shades = [shade for _, shade in layers]
+    assert shades == sorted(shades) and shades[0] > 0 and shades[-1] > 0.6, layers
+    page.evaluate("rostrum.tray.closeAll()")
+    # glass has no blur either and a dense body in its place
+    glass = page.evaluate(f"(()=>{{const el=document.querySelector('#first');el.classList.add('rostrum-lifted');const c=getComputedStyle(el);const out=[c.backdropFilter,{alpha}(c.backgroundColor)];el.classList.remove('rostrum-lifted');return out;}})()")
+    assert glass[0] == "none" and glass[1] >= 0.85, glass
+    may = page.evaluate("""()=>{
+      const s=rostrum.scene,cam=rostrum.camera,at=(ago,took,moving)=>{s.waiting=null;s.drawTook=took;s.drawBegan=performance.now()-ago;cam.inMotion=moving;const may=s.mayDraw();cam.inMotion=false;return may;};
+      return {lite:s.lite,over:s.over,movingSoon:at(200,20,true),movingLate:at(450,20,true),movingAfterALongDraw:at(450,100,true),standing:at(200,20,false)};}""")
+    # a table that moves waits 400 ms and six times the time of its last draw, one that stands keeps the rhythm of lite
+    assert may == {"lite": True, "over": 0.16, "movingSoon": False, "movingLate": True, "movingAfterALongDraw": False, "standing": True}, may
+    # the table off the page takes the mark with it
+    page.evaluate("rostrum.destroy()")
+    assert not page.evaluate("document.documentElement.hasAttribute('data-rostrum-software')")
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_moving_table_with_a_gpu_is_drawn_again_once_the_camera_went_a_step_or_time_ran_out(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl"):
+        pytest.skip("no WebGL scene in this browser")
+    page.evaluate(WITH_GPU)
+    page.wait_for_function("rostrum.scene.drawn&&!rostrum.scene.waiting&&!rostrum.camera.moving", timeout=10000)
+    may = page.evaluate("""()=>{
+      const s=rostrum.scene,cam=rostrum.camera,at=(dx,ago,h=cam.h)=>{
+        // the last draw of a move was made ago milliseconds back with the camera dx pixels to the left and at height h, the GPU is done with it
+        s.waiting=null;s.drawnWhole=true;s.drawTook=1;s.drawBegan=performance.now()-ago;s.stood={x:cam.x-dx,y:cam.y,h};
+        cam.inMotion=true;const may=s.mayDraw();cam.inMotion=false;return may;};
+      const out={near:at(5,8),far:at(25,8),late:at(5,30),higher:at(0,8,cam.h*0.95),sameHeight:at(0,8,cam.h*0.999)};
+      s.step=0;out.everyChance=at(5,8);
+      s.step=20;s.lite=true;out.lite=at(25,8);s.lite=false;
+      cam.inMotion=false;s.drawnWhole=false;out.standing=s.mayDraw();
+      return out;}""")
+    assert may == {"near": False, "far": True, "late": True, "higher": True, "sameHeight": False, "everyChance": True, "lite": False, "standing": True}, may
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_table_that_stands_and_one_that_moves_show_the_same_picture_in_the_frame(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl"):
+        pytest.skip("no WebGL scene in this browser")
+    page.evaluate(WITH_GPU)
+    page.evaluate("rostrum.camera.jump(rostrum.camera.x+217,rostrum.camera.y+133)")
+    page.evaluate("rostrum.camera.apply()")
+    # the lights of objects still come on for a while after the page opened
+    page.wait_for_timeout(2500)
+    worst, size, inset, margins = page.evaluate("""async()=>{
+      const s=rostrum.scene,gl=s.gl,cam=rostrum.camera,x=s.inset.x,y=s.inset.y,W=gl.drawingBufferWidth-2*x,H=gl.drawingBufferHeight-2*y;
+      const idle=async()=>{for(let i=0;i<100&&(s.waiting||s.frame);i++)await new Promise(r=>setTimeout(r,30));};
+      const read=()=>{const pixels=new Uint8Array(W*H*4);gl.readPixels(x,y,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);return pixels;};
+      const corner=()=>{const pixel=new Uint8Array(4);gl.readPixels(2,2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return pixel[0]+pixel[1]+pixel[2];};
+      // lights that come on and grains that flare after a move change with the clock between the two draws
+      s.rampOf=()=>1;s.scans=()=>[];s.flashes=[];
+      const still=()=>{s.movedAt=-Infinity;s.lastView='';};
+      await idle();still();
+      s.draw(performance.now());
+      const standing=read(),empty=corner();
+      // the same place drawn the way of a moving table: with its margin and through the eye
+      await idle();still();
+      cam.inMotion=true;
+      s.draw(performance.now());
+      const moving=read(),filled=corner();
+      cam.inMotion=false;
+      let worst=0;
+      for(let i=0;i<standing.length;i++){const d=Math.abs(standing[i]-moving[i]);if(d>worst)worst=d;}
+      return [worst,W*H,[x,y],[empty,filled]];}""")
+    assert size == 1440 * 900 and inset[0] > 50 and inset[1] > 30
+    assert worst <= 1, worst
+    # a standing table leaves its margin undrawn, a moving one fills it
+    assert margins[0] == 0 and margins[1] > 0, margins
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_carried_picture_shows_the_lens_and_the_lamps_where_the_eye_stands_not_where_it_was_drawn_for(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl"):
+        pytest.skip("no WebGL scene in this browser")
+    page.evaluate(WITH_GPU)
+    page.wait_for_timeout(2500)
+    worst, far, size = page.evaluate("""async()=>{
+      const s=rostrum.scene,gl=s.gl,cam=rostrum.camera,W=gl.drawingBufferWidth-2*s.inset.x,H=gl.drawingBufferHeight-2*s.inset.y;
+      const idle=async()=>{for(let i=0;i<100&&(s.waiting||s.frame);i++)await new Promise(r=>setTimeout(r,30));};
+      const read=(x,y)=>{const pixels=new Uint8Array(W*H*4);gl.readPixels(x,y,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);return pixels;};
+      const here={x:cam.x,y:cam.y,h:cam.h},there={x:cam.x+40,y:cam.y+24,h:cam.h};
+      // lights that come on, scans and flashes change with the clock between the two draws, and so do the grains that flare for a while after a move
+      s.rampOf=()=>1;s.scans=()=>[];s.flashes=[];
+      const still=()=>{s.movedAt=-Infinity;s.lastView='';};
+      // the table as it is drawn for a camera that stands 40 to the right and 24 down
+      cam.jump(there.x,there.y);
+      await idle();
+      still();
+      s.draw(performance.now());
+      const exact=read(s.inset.x,s.inset.y);
+      // the picture a moving table draws for the first place, with the eye at the second
+      cam.jump(here.x,here.y);
+      await idle();
+      cam.inMotion=true;
+      s.ahead=()=>({...here,tilt:0});
+      s.eyeAhead=()=>there;
+      still();
+      s.draw(performance.now());
+      const carried=read(s.inset.x+40,s.inset.y-24);
+      delete s.ahead;delete s.eyeAhead;cam.inMotion=false;
+      let worst=0,far=0;
+      for(let i=0;i<exact.length;i++){const d=Math.abs(exact[i]-carried[i]);if(d>worst)worst=d;if(d>1)far+=1;}
+      return [worst,far,W*H];}""")
+    # the same points of the table seen from the same eye, the picture only lies elsewhere on its canvas and the dither with it
+    assert size == 1440 * 900 and worst <= 2 and far < size * 0.001, (worst, far, size)
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_carried_table_with_a_gpu_loses_pixels_for_its_own_slow_draws_and_not_for_slow_frames_of_the_page(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    if not page.evaluate("!!rostrum.scene.gl"):
+        pytest.skip("no WebGL scene in this browser")
+    out = page.evaluate("""async()=>{
+      const s=rostrum.scene,weigh=s.weigh.bind(s);
+      s.lite=false;s.liteByDevice=false;s.software=false;s.share=1;s.weigh=()=>{};s.resize();
+      // frames of a move that come 60 ms apart: a table drawn in every frame would be lowered for them
+      let asked=0;
+      const keepUp=s.keepUp.bind(s);
+      s.keepUp=now=>{asked+=1;keepUp(now)};
+      for(let i=0;i<30;i++){rostrum.camera.moveTo(rostrum.camera.goalX+20,rostrum.camera.goalY);await new Promise(r=>setTimeout(r,60));}
+      await new Promise(r=>setTimeout(r,600));
+      const afterFrames=[asked,s.ratio,s.lite];
+      // draws of a move that each took 150 ms
+      s.lastBusy=-Infinity;s.drawnWhole=true;
+      const ratios=[];
+      for(let i=0;i<12;i++){s.drawTook=150;s.looks=6;s.drawnWhole=true;weigh();ratios.push(+s.ratio.toFixed(3));}
+      // quick draws in between start the count over
+      s.share=1;s.lite=false;s.slowDraws=0;s.resize();
+      for(let i=0;i<12;i++){s.drawTook=i%4===3?20:150;s.looks=i%4===3?0:6;s.drawnWhole=true;weigh();}
+      const mixed=[s.ratio,s.lite];
+      // a draw noticed late by a page whose own frames are long was not slow: one look found it done
+      s.slowDraws=0;
+      for(let i=0;i<12;i++){s.drawTook=900;s.looks=1;s.drawnWhole=true;weigh();}
+      return {afterFrames,ratios,mixed,late:[s.ratio,s.lite]};}""")
+    assert out["afterFrames"] == [0, 1, False], out
+    assert out["ratios"][3] == 1 and out["ratios"][4] == 0.8 and out["ratios"][9] == pytest.approx(0.64), out
+    assert out["mixed"] == [1, False], out
+    assert out["late"] == [1, False], out
     assert page.errors == []
 
 
@@ -1088,26 +1443,27 @@ def test_a_display_slower_than_60_frames_does_not_blur_the_table(chromium, demo_
     page.wait_for_function("rostrum.scene.pace.period>0", timeout=10000)
     feed = """([gap,count])=>{const s=rostrum.scene;for(let i=0;i<count;i++){s.lastBusy=-Infinity;s.keepUp(s.lastDraw+gap);}s.lastDraw=performance.now();}"""
     ratio = "rostrum.scene.ratio"
+    # повільний режим пристрою з GPU, наприклад телефона: його чіткість іде за проміжками між його малюваннями
     page.evaluate("""()=>{const s=rostrum.scene;clearTimeout(s.probeTimer);s.probeDisplay=()=>{};
-      s.pace=new s.pace.constructor();s.software=false;s.liteByDevice=false;s.lite=false;s.share=1;s.resize();}""")
+      s.pace=new s.pace.constructor();s.software=false;s.liteByDevice=true;s.lite=true;s.share=1;s.resize();}""")
     top = page.evaluate(ratio)
-    # до міряння межі писані під 60 кадрів за секунду, і кадри віддаленого столу знижують чіткість
-    page.evaluate(feed, [31.25, 12])
+    # до міряння межі писані під 60 кадрів за секунду, і малювання кожні 60 мс знижують чіткість
+    page.evaluate(feed, [60, 12])
     assert page.evaluate(ratio) < top
     page.evaluate("rostrum.scene.measured(Array(24).fill(31.25))")
     assert page.evaluate(ratio) == pytest.approx(top), "a lowering made under the limits of a faster display is taken back"
     assert page.evaluate("rostrum.scene.pace.scale") == pytest.approx(1.875)
-    page.evaluate(feed, [31.25, 120])
-    assert page.evaluate(ratio) == pytest.approx(top), "frames of the display itself are not slow"
-    page.evaluate(feed, [70, 12])
-    assert page.evaluate(ratio) < top, "a frame that misses the display still lowers the scale"
+    page.evaluate(feed, [60, 120])
+    assert page.evaluate(ratio) == pytest.approx(top), "draws in the rhythm of a slow display are not slow"
+    page.evaluate(feed, [120, 12])
+    assert page.evaluate(ratio) < top, "a draw that misses even that display still lowers the scale"
     assert page.errors == []
 
 
 @pytest.mark.heavy
 def test_charts_have_a_plain_look_from_the_engine(chromium, demo_url):
     page = _api_page(chromium, demo_url)
-    page.add_script_tag(url=demo_url.replace("demo/index.html", "charts.js"))
+    page.add_script_tag(url=demo_url.replace("demo/index.html", "charts/charts.js"))
     look = page.evaluate(
         """()=>{const host=document.createElement('div');host.style.cssText='position:relative;width:400px;height:200px';document.getElementById('first').append(host);
           host.innerHTML=ChartCore.legend([{color:'red',label:'one'}])+`<svg width="10" height="10"><line class="${ChartCore.names.cross}"/></svg>`;
@@ -1149,7 +1505,7 @@ def test_a_turn_of_the_wheel_that_ends_a_list_does_not_move_the_camera(chromium,
 def test_a_lookup_marks_softly_a_value_longer_than_a_whole_one(chromium, demo_url):
     page = _api_page(chromium, demo_url)
     page.evaluate(
-        """async()=>{const {Lookup}=await import(new URL('../lookup.js',location.href).href);
+        """async()=>{const {Lookup}=await import(new URL('../controls/lookup.js',location.href).href);
           const host=document.createElement('div');host.style.margin='0 0 0 120px';const input=document.createElement('input');input.id='who';host.append(input);document.getElementById('first').prepend(host);
           window.__taken=[];new Lookup(input,{length:4,clean:text=>text.replace(/\\D/g,''),labels:{clear:'clear',over:n=>`${n} digits`},suggest:()=>[],
             choose:value=>window.__taken.push(value),facts:value=>`facts ${value}`,action:{label:'open',run:()=>{}}});}"""
@@ -1227,6 +1583,8 @@ def test_what_the_readout_says_and_the_month_shown_do_not_move_the_calendar(chro
     x, y, w, h = box(".rostrum-period-line")
     page.mouse.click(x + w / 2, y + h / 2)
     page.wait_for_selector(".rostrum-period-panel:not([hidden])")
+    # the panel comes out of its line, the size it rests at is the one after that
+    page.wait_for_function("document.getAnimations().every(a=>a.playState!=='running')", timeout=5000)
     size = lambda: [box(".rostrum-period-panel")[2:], box(".rostrum-period-dial")[1:3]]
     resting = size()
     page.evaluate("()=>{const p=window.__picker;p.options.summary=()=>'a long long long long long long long long long long long long long long long long long long long summary';p.paint();}")
@@ -1235,6 +1593,25 @@ def test_what_the_readout_says_and_the_month_shown_do_not_move_the_calendar(chro
     for year, month in ((2026, 7), (2027, 1), (2026, 8)):
         page.evaluate(f"()=>{{const p=window.__picker;p.left={{year:{year},month:{month}}};p.render();}}")
         assert size() == resting, month
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_wheel_steps_a_digit_of_a_period_by_notches_in_pixels_or_lines(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    _period_picker(page)
+    day = "document.querySelector('.rostrum-period-fields [data-part=\"day\"]').value"
+    start = int(page.evaluate(day))
+    wheel = """(deltas)=>{const el=document.querySelector('.rostrum-period-fields [data-part="day"]');
+      for(const [deltaY,deltaMode] of deltas)el.dispatchEvent(new WheelEvent('wheel',{deltaY,deltaMode,bubbles:true,cancelable:true}));}"""
+    # a touchpad sends small steps, three of them make one notch up
+    page.evaluate(wheel, [[-20, 0], [-20, 0]])
+    assert int(page.evaluate(day)) == start
+    page.evaluate(wheel, [[-20, 0]])
+    assert int(page.evaluate(day)) == start + 1
+    # a wheel that counts in lines steps at once
+    page.evaluate(wheel, [[3, 1]])
+    assert int(page.evaluate(day)) == start
     assert page.errors == []
 
 
@@ -1433,6 +1810,30 @@ def test_work_of_a_tab_takes_its_turns_between_the_frames_of_a_flight(chromium, 
     assert done["flying"], "a short queue is done before the landing"
     page.wait_for_function("!rostrum.flight", timeout=20000)
     assert page.evaluate("rostrum.plane.style.pointerEvents") == ""
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_work_of_a_tab_that_was_drawn_before_waits_for_the_landing_and_its_outlines_light_at_take_off(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    # the tab is drawn once, then the camera leaves it
+    page.evaluate("rostrum.open('details',()=>rostrum.holdDrawing('details',Promise.resolve()))")
+    page.wait_for_function("!rostrum.flight&&!rostrum.holds.size&&rostrum.sectionOf('details').matches('.rostrum-loaded')", timeout=20000)
+    page.evaluate("rostrum.open('overview')")
+    page.wait_for_function("!rostrum.flight&&rostrum.isCalm", timeout=20000)
+    air = page.evaluate("""()=>new Promise(resolve=>{
+        window.__ran=[];
+        rostrum.open('details',()=>rostrum.holdDrawing('details',Promise.resolve().then(()=>{rostrum.later('rows',()=>window.__ran.push(!!rostrum.flight));})));
+        const els=rostrum.seenFrom(rostrum.camera.of('details'),'details');
+        const struck=els.filter(e=>rostrum.fx.struck(e)).length;
+        setTimeout(()=>resolve({flying:!!rostrum.flight,waits:rostrum.flight&&rostrum.flight.waits,seen:els.length,struck,ran:window.__ran.slice(),busy:rostrum.lazy.busy,held:rostrum.sectionOf('details').matches('.rostrum-held')}),400);})""")
+    # in the air the outlines of what the camera will see are up from what lies there, the piece of the site has not run and the tab is still held
+    assert air["flying"] and air["waits"] and air["seen"] and air["struck"] == air["seen"], air
+    assert air["ran"] == [] and air["busy"] and air["held"], air
+    page.wait_for_function("!rostrum.flight&&!rostrum.holds.size&&document.querySelectorAll('.rostrum-held').length===0", timeout=20000)
+    # the piece ran after the landing and the tab was drawn
+    assert page.evaluate("window.__ran") == [False]
+    assert page.evaluate("rostrum.options.surfaces(rostrum.sectionOf('details')).some(e=>e.matches('.rostrum-lit'))")
     assert page.errors == []
 
 
@@ -1831,7 +2232,7 @@ def test_the_speed_diagnostic_runs_its_whole_plan_and_leaves_the_table_as_it_was
     page = _api_page(chromium, demo_url)
     before = page.evaluate("[rostrum.tab,!!rostrum.scene.gl,document.querySelectorAll('style').length]")
     report = page.evaluate("""async()=>{
-      const {diagnose}=await import('../diagnose.js');
+      const {diagnose}=await import('../lib/diagnose.js');
       const report=await diagnose(rostrum,{scale:0.08});
       delete report.trace;
       return report;}""")
@@ -1861,3 +2262,1083 @@ def test_the_speed_diagnostic_runs_its_whole_plan_and_leaves_the_table_as_it_was
     assert page.evaluate("document.getElementById('rostrumDiagnoseVariant')") is None
     assert page.evaluate("rostrum.tray.open") is None
     assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_speed_check_shows_its_line_stores_the_report_and_says_where(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    run = """async(fails)=>{const {runDiagnostic}=await import('../lib/diagnose.js');window.reported=[];
+      const result=await runDiagnostic(rostrum,{free:150,rest:0,name:'probe',words:{stored:'kept at {path}. '},
+        report:(what,error)=>reported.push(what+': '+error.message),
+        store:async text=>{if(fails)throw new Error('disk full');window.sent=JSON.parse(text).kind;return 'logs/probe.json';}});
+      const line=document.querySelector('.rostrum-diag'),link=line.querySelector('a');
+      return {kind:result&&result.kind,text:line.firstChild.textContent,role:line.getAttribute('role'),file:link.download,link:link.textContent,
+        close:line.querySelector('button').textContent,sent:window.sent||null,reported};}"""
+    stored = page.evaluate(run, False)
+    assert stored["kind"] == "rostrum-diagnostic" and stored["sent"] == "rostrum-diagnostic" and stored["reported"] == []
+    assert stored["text"] == "kept at logs/probe.json. " and stored["role"] == "status" and stored["close"] == "Close"
+    assert stored["file"].startswith("probe_") and stored["file"].endswith(".json") and stored["link"] == f"Download {stored['file']}"
+    page.click(".rostrum-diag button")
+    assert page.evaluate("document.querySelector('.rostrum-diag')") is None
+    # a report the server did not take is said and handed over as a file all the same
+    failed = page.evaluate(run, True)
+    assert failed["text"] == "Speed check done, not stored on the server: disk full. " and failed["reported"] == ["diagnostic.store: disk full"]
+    assert failed["file"].startswith("probe_")
+    # without a table there is nothing to measure
+    assert page.evaluate("""async()=>{const {runDiagnostic}=await import('../lib/diagnose.js');document.querySelector('.rostrum-diag').remove();
+      const result=await runDiagnostic(null);return [result,document.querySelector('.rostrum-diag').textContent]}""") == [
+        None, "Speed check: the table did not start, there is nothing to measure"]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_objects_nested_in_containers_are_found_and_named_by_their_headings(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    found = page.evaluate("""async()=>{const {objectsOf,ownKeyOf}=await import('../table/surfaces.js');
+      document.body.insertAdjacentHTML('beforeend','<section id="probe" style="position:absolute;left:-5000px;top:0;width:800px">'
+        +'<div class="panel" id="a" style="height:20px">a</div>'
+        +'<div class="row"><div class="panel" style="height:20px"><h3>Words <span>tag</span></h3></div><div class="panel" style="display:none"><h3>Hidden</h3></div></div>'
+        +'<div class="note" style="height:10px">loose</div><div style="height:0"></div>'
+        +'<details class="panel" open><summary>Fold</summary>x</details>'
+        +'<div class="panel" id="b" data-rostrum-name="kept" style="height:20px"><h3>Other</h3></div>'
+        +'<div class="panel" style="height:20px"><div><h3>Deep</h3></div></div></section>');
+      return objectsOf(document.getElementById('probe'),'.panel').map(el=>[el.className,ownKeyOf(el)]);}""")
+    assert found == [["panel", "a"], ["panel", "Words"], ["note", ""], ["panel", "Fold"], ["panel", "kept"], ["panel", ""]]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_figure_wider_than_its_reading_gives_way_and_comes_back(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    size = "(()=>{const v=document.getElementById('total');return [v.style.fontSize,v.dataset.rostrumSize||'']})()"
+    assert page.evaluate(size)[0] == ""
+    page.evaluate("document.getElementById('total').parentElement.style.width='200px';document.getElementById('total').textContent='9'.repeat(90)")
+    page.wait_for_timeout(1500)
+    page.evaluate("rostrum.layout()")
+    shrunk = page.evaluate(size)
+    assert shrunk[0].endswith("px") and float(shrunk[0][:-2]) < float(shrunk[1]), shrunk
+    page.evaluate("document.getElementById('total').textContent='12'")
+    page.wait_for_timeout(1500)
+    page.evaluate("rostrum.layout()")
+    assert page.evaluate(size)[0] == ""
+    assert page.errors == []
+
+
+TWO_TABLES = """async()=>{rostrum.destroy();const {createRostrum}=await import('../index.js');
+  window.said=[];window.opened=[];
+  document.querySelector('main').addEventListener('rostrum:table',e=>window.opened.push(e.detail.table+':'+e.detail.tab));
+  window.rostrum=createRostrum({frame:document.querySelector('main'),plane:document.querySelector('main .content'),workbench:'bench',storage:'tables-test.',
+    rail:document.querySelector('nav'),surfaces:section=>[...section.querySelectorAll('.card')],ownKey:card=>card.id,report:name=>window.said.push(name),
+    tables:{first:{tabs:['bench','overview'],start:'overview'},second:{tabs:['bench','details'],start:'details',storage:'own.'}}});}"""
+RAIL_SHOWN = "[...document.querySelectorAll('nav button[data-tab]')].filter(b=>getComputedStyle(b).display!=='none').map(b=>b.dataset.tab)"
+
+
+@pytest.mark.heavy
+def test_another_table_of_the_page_opens_in_place_of_the_open_one(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(TWO_TABLES)
+    page.wait_for_selector("#first.rostrum-on-table", timeout=10000)
+    assert page.evaluate("[rostrum.table,rostrum.tab,rostrum.options.storage]") == ["first", "overview", "tables-test.first."]
+    # the rail shows the tabs of the open table only, whatever display the page gave its buttons
+    assert page.evaluate(RAIL_SHOWN) == ["bench", "overview"]
+    page.evaluate("rostrum.openTable('second')")
+    page.wait_for_selector("#third.rostrum-on-table", timeout=10000)
+    assert page.evaluate("[rostrum.table,rostrum.tab,rostrum.options.storage,window.opened]") == ["second", "details", "own.", ["second:details"]]
+    assert page.evaluate(RAIL_SHOWN) == ["bench", "details"]
+    assert page.evaluate(
+        "[document.querySelectorAll('#t-overview .rostrum-on-table').length,document.querySelectorAll('#t-bench').length,document.querySelector('nav button.active').dataset.tab]"
+    ) == [0, 1, "details"]
+    # the rail of the new table works, a table nobody named leaves the open one alone and is reported
+    page.click('nav button[data-tab="bench"]', no_wait_after=True)
+    page.wait_for_function("rostrum.tab==='bench'&&!rostrum.flight", timeout=20000)
+    page.evaluate("rostrum.openTable('nowhere')")
+    assert page.evaluate("[rostrum.table,window.said]") == ["second", ["openTable"]]
+    # back, with a tab named in place of the first one of the table
+    page.evaluate("rostrum.openTable('first','bench')")
+    page.wait_for_function("rostrum.table==='first'&&rostrum.tab==='bench'", timeout=10000)
+    assert page.evaluate(RAIL_SHOWN) == ["bench", "overview"]
+    page.click('nav button[data-tab="overview"]', no_wait_after=True)
+    page.wait_for_function("rostrum.tab==='overview'&&!rostrum.flight", timeout=20000)
+    page.wait_for_selector("#first.rostrum-on-table", timeout=10000)
+    # destroy gives the buttons back the way the page had them
+    page.evaluate("rostrum.destroy()")
+    assert page.evaluate("[...document.querySelectorAll('nav button[data-tab]')].map(b=>b.hidden)") == [False, False]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_table_opened_again_comes_back_where_the_person_left_it(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(TWO_TABLES)
+    page.wait_for_selector("#first.rostrum-on-table", timeout=10000)
+    page.evaluate("rostrum.whenCalm()")
+    pose = "[rostrum.table,rostrum.tab,Math.round(rostrum.camera.goalX),Math.round(rostrum.camera.goalY),Math.round(rostrum.camera.goalH)]"
+    # the person moved the camera over the first table, then opened the second one and went to its bench
+    page.evaluate("rostrum.camera.jump(rostrum.camera.goalX+260,rostrum.camera.goalY+340);rostrum.camera.apply()")
+    left_first = page.evaluate(pose)
+    page.evaluate("rostrum.openTable('second')")
+    page.wait_for_selector("#third.rostrum-on-table", timeout=10000)
+    page.click('nav button[data-tab="bench"]', no_wait_after=True)
+    page.wait_for_function("rostrum.tab==='bench'&&!rostrum.flight", timeout=20000)
+    left_second = page.evaluate(pose)
+    # each table comes back on the same tab with the camera where it stood
+    page.evaluate("rostrum.openTable('first')")
+    page.wait_for_function("rostrum.table==='first'", timeout=10000)
+    assert page.evaluate(pose) == left_first
+    assert page.evaluate("[window.opened.at(-1),document.querySelector('nav button.active').dataset.tab]") == ["first:overview", "overview"]
+    page.evaluate("rostrum.openTable('second')")
+    page.wait_for_function("rostrum.table==='second'", timeout=10000)
+    assert page.evaluate(pose) == left_second
+    # a tab named by the page wins over the remembered one
+    page.evaluate("rostrum.openTable('first','bench')")
+    page.wait_for_function("rostrum.table==='first'&&rostrum.tab==='bench'", timeout=10000)
+    assert page.errors == []
+
+
+TIP_NOW = "(()=>{const t=document.getElementById('rostrumPointTip');return t.style.display==='none'?null:t.textContent})()"
+
+
+@pytest.mark.heavy
+def test_a_title_that_says_only_the_words_it_stands_on_shows_no_tip(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""document.querySelector('#first').insertAdjacentHTML('beforeend','<p><button id="same" title="Saved views">Saved views <b>3</b></button></p>'+
+      '<p><button id="more" title="Saved views: north, south">north, south</button></p>'+
+      '<p><span id="cut" title="a long name cut at the edge" style="display:inline-block;width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">a long name cut at the edge</span></p>');rostrum.settleSoon()""")
+    page.wait_for_timeout(600)
+    said = {}
+    for name in ("same", "more", "cut", "same"):
+        x, y, w, h = page.evaluate(BOX, f"#{name}")
+        page.mouse.move(x + w / 2, y + h / 2, steps=3)
+        page.wait_for_timeout(150)
+        said[name] = page.evaluate(TIP_NOW)
+        page.mouse.move(5, 5, steps=2)
+    assert said == {"same": None, "more": "Saved views: north, south", "cut": "a long name cut at the edge"}
+    # what the title said stays with the element for a screen reader
+    assert page.evaluate("document.getElementById('same').getAttribute('aria-description')") == "Saved views"
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_menu_of_the_site_keeps_sharp_what_opened_it_wherever_the_pointer_goes(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{rostrum.destroy();const {createRostrum}=await import('../index.js');
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<button id="opener" type="button">Kind of record</button>');
+      document.body.insertAdjacentHTML('beforeend','<div id="siteMenu" class="site-menu" hidden style="position:fixed;left:200px;top:420px;width:260px;padding:12px">one<br>two<br>three</div>');
+      document.getElementById('opener').onclick=()=>{document.getElementById('siteMenu').hidden=false;};
+      window.rostrum=createRostrum({frame:document.querySelector('main'),plane:document.querySelector('main .content'),tabs:['bench','overview','details'],start:'overview',
+        workbench:'bench',storage:'opener-test.',rail:document.querySelector('nav'),surfaces:section=>[...section.querySelectorAll('.card')],ownKey:card=>card.id,
+        fx:{popups:'.site-menu',focusPopups:'.site-menu'}});}""")
+    page.wait_for_selector("#first.rostrum-on-table", timeout=10000)
+    page.wait_for_timeout(800)
+    x, y, w, h = page.evaluate(BOX, "#opener")
+    page.mouse.click(x + w / 2, y + h / 2)
+    page.wait_for_timeout(300)
+    page.mouse.move(x + w + 500, y + h + 300, steps=6)
+    page.wait_for_timeout(300)
+    sharp = page.evaluate("(()=>{const f=rostrum.focus.fields.get(document.getElementById('siteMenu'));const r=f&&f.sharpBox&&f.sharpBox();return r?[r.left,r.top,r.width,r.height].map(Math.round):null})()")
+    assert sharp == [x, y, w, h], (sharp, [x, y, w, h])
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_rail_ends_before_what_the_head_holds_beside_it(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{rostrum.destroy();const {createRostrum}=await import('../index.js');
+      const nav=document.querySelector('nav');
+      nav.style.cssText='position:fixed;left:100px;top:0;height:40px;display:flex;white-space:nowrap;z-index:9';
+      for(let i=0;i<14;i++)nav.insertAdjacentHTML('beforeend',`<button type="button" data-tab="overview" style="flex:none;width:90px">More ${i}</button>`);
+      document.body.insertAdjacentHTML('beforeend','<header id="head" style="position:fixed;left:0;right:0;top:0;height:40px;pointer-events:none">'+
+        '<span id="back" style="position:absolute;left:10px;top:0;width:60px;height:40px">back</span><span id="low" style="position:absolute;right:0;top:300px;width:900px;height:20px">low</span>'+
+        '<span id="plate" style="position:absolute;right:20px;top:0;width:300px;height:40px">plate</span></header>');
+      window.rostrum=createRostrum({frame:document.querySelector('main'),plane:document.querySelector('main .content'),tabs:['overview','details'],storage:'rail-test.',
+        rail:nav,head:document.getElementById('head'),surfaces:section=>[...section.querySelectorAll('.card')],ownKey:card=>card.id});}""")
+    page.wait_for_function("document.querySelector('nav').style.maxWidth!==''", timeout=10000)
+    # 1440 wide: the plate starts at 1120, the rail at 100, 24 stay between them; what is left of the rail and what lies below its band take no room
+    assert page.evaluate(
+        "[document.querySelector('nav').style.maxWidth,document.querySelector('nav').style.overflowX,Math.round(document.querySelector('nav').getBoundingClientRect().right)]"
+    ) == ["996px", "auto", 1096]
+    # the buttons that do not fit are reached by scrolling the rail, a press on one still opens its tab
+    page.click('nav button[data-tab="details"]', no_wait_after=True)
+    page.wait_for_function("rostrum.tab==='details'&&!rostrum.flight", timeout=20000)
+    # a wider plate takes more of the rail at once, a narrow one gives the room back and the scrolling goes
+    page.evaluate("document.getElementById('plate').style.width='700px'")
+    page.wait_for_function("document.querySelector('nav').style.maxWidth==='596px'", timeout=5000)
+    page.evaluate("document.querySelectorAll('nav button').forEach((b,i)=>{if(i>3)b.remove()});document.getElementById('plate').style.width='200px'")
+    page.wait_for_function("document.querySelector('nav').style.maxWidth==='1096px'&&document.querySelector('nav').style.overflowX===''", timeout=5000)
+    page.evaluate("rostrum.destroy()")
+    assert page.evaluate("[document.querySelector('nav').style.maxWidth,document.querySelector('nav').style.overflowX]") == ["", ""]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_title_of_the_page_is_said_by_the_tip_of_the_table(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("document.querySelector('#first h3').title='first line\\nsecond line';document.getElementById('total').parentElement.title=''")
+    x, y, w, h = page.evaluate(BOX, "#first h3")
+    page.mouse.move(x + 20, y + h / 2 - 30)
+    page.mouse.move(x + 20, y + h / 2, steps=3)
+    page.wait_for_function("document.getElementById('rostrumPointTip').style.display==='block'", timeout=5000)
+    state = page.evaluate("""()=>{const h=document.querySelector('#first h3'),t=document.getElementById('rostrumPointTip');
+      return [t.textContent,t.style.whiteSpace,h.hasAttribute('title'),h.dataset.tip,h.getAttribute('aria-description'),h.getAttribute('aria-label')];}""")
+    assert state == ["first line\nsecond line", "pre-line", False, "first line\nsecond line", "first line\nsecond line", None]
+    # an empty title says nothing and leaves the pointer without a tip
+    x2, y2, w2, h2 = page.evaluate(BOX, "#total")
+    page.mouse.move(x2 + w2 / 2, y2 + h2 / 2, steps=3)
+    page.wait_for_function("document.getElementById('rostrumPointTip').style.display==='none'", timeout=5000)
+    # a title the page sets again later is taken again
+    page.evaluate("document.querySelector('#first h3').title='changed'")
+    page.mouse.move(x + 20, y + h / 2, steps=3)
+    page.wait_for_function("document.getElementById('rostrumPointTip').textContent==='changed'", timeout=5000)
+    page.evaluate("rostrum.destroy()")
+    assert page.evaluate("[document.querySelector('#first h3').title,document.querySelector('#first h3').dataset.tip]") == ["changed", None]
+    assert page.errors == []
+
+
+MODULE = "(name)=>new URL('../'+name,location.href).href"
+SELECT_PAGE = """async()=>{const {dressSelect}=await import(new URL('../controls/controls.js',location.href).href);
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<p style="text-transform:uppercase"><select id="pick" aria-label="Kind"><option value="">all kinds</option><option value="a">alpha</option><option value="b">a much longer beta</option></select></p>');
+  const select=document.getElementById('pick');window.changes=[];select.addEventListener('change',()=>window.changes.push(select.value));dressSelect(select);
+  rostrum.settleSoon();}"""
+PLATE = "#pick + .rostrum-select"
+LIST = ".rostrum-select-list:not([hidden])"
+SELECT_STATE = """()=>{const plate=document.querySelector('#pick + .rostrum-select'),list=document.querySelector('.rostrum-select-list:not([hidden])'),p=plate.getBoundingClientRect(),l=list&&list.getBoundingClientRect();
+  return {says:plate.querySelector('.rostrum-select-value > span').textContent,name:plate.getAttribute('aria-label'),open:plate.getAttribute('aria-expanded'),wide:Math.round(p.width),
+    upper:getComputedStyle(plate).textTransform,rows:list?[...list.querySelectorAll('.rostrum-select-rows button')].map(b=>b.textContent):null,
+    hangs:l?[Math.round(l.left-p.left),Math.round(l.top-p.top),Math.round(l.width-p.width)]:null,value:document.getElementById('pick').value,
+    head:l?(()=>{const h=list.querySelector('.rostrum-select-head'),r=h.getBoundingClientRect(),w=h.querySelector('.rostrum-select-value > span').getBoundingClientRect(),
+      pw=plate.querySelector('.rostrum-select-value > span').getBoundingClientRect();return [h.querySelector('.rostrum-select-value > span').textContent,Math.round(r.height-p.height),Math.round(w.left-pw.left),Math.round(w.top-pw.top),getComputedStyle(plate).visibility];})():null};}"""
+
+
+@pytest.mark.heavy
+def test_a_select_is_a_plate_and_its_other_choices_hang_on_it(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(SELECT_PAGE)
+    page.wait_for_timeout(600)
+    closed = page.evaluate(SELECT_STATE)
+    # the plate says the value in the words of the choice, whatever case its place writes in
+    assert (closed["says"], closed["name"], closed["open"], closed["upper"], closed["rows"]) == ("all kinds", "Kind: all kinds", "false", "none", None)
+    x, y, w, h = page.evaluate(BOX, PLATE)
+    page.mouse.move(x + w / 2, y + h / 2, steps=3)
+    page.mouse.click(x + w / 2, y + h / 2)
+    page.wait_for_selector(LIST, timeout=5000)
+    opened = page.evaluate(SELECT_STATE)
+    # the menu lies in the place of the plate: its first row is the plate with the word where it stood, the other choices hang under it
+    assert (opened["open"], opened["rows"], opened["hangs"]) == ("true", ["alpha", "a much longer beta"], [0, 0, 0])
+    assert opened["head"][0] == "all kinds" and opened["head"][4] == "hidden" and all(abs(v) < 1 for v in opened["head"][1:4]), opened["head"]
+    rx, ry, rw, rh = page.evaluate(BOX, LIST + " button")
+    page.mouse.move(rx + 20, ry + rh / 2, steps=3)
+    page.mouse.click(rx + 20, ry + rh / 2)
+    page.wait_for_function("document.querySelector('.rostrum-select-list').hidden", timeout=5000)
+    picked = page.evaluate(SELECT_STATE)
+    # the select itself got the value and said so once, the plate did not change its width
+    assert (picked["says"], picked["value"], picked["name"], picked["wide"]) == ("alpha", "a", "Kind: alpha", closed["wide"])
+    assert page.evaluate("window.changes") == ["a"]
+    # a value written from code shows on the plate and raises nothing
+    page.evaluate("document.getElementById('pick').value='b'")
+    written = page.evaluate(SELECT_STATE)
+    assert (written["says"], written["wide"], page.evaluate("window.changes")) == ("a much longer beta", closed["wide"], ["a"])
+    # the keys: an arrow opens the list on its first choice, a letter goes to a choice, Escape closes and the plate has the focus again
+    page.focus(PLATE)
+    page.keyboard.press("ArrowDown")
+    page.wait_for_selector(LIST, timeout=5000)
+    assert page.evaluate("document.activeElement.textContent") == "all kinds"
+    page.keyboard.press("a")
+    assert page.evaluate("document.activeElement.textContent") == "alpha"
+    page.keyboard.press("Escape")
+    assert page.evaluate("[document.querySelector('.rostrum-select-list').hidden,document.activeElement.className,getComputedStyle(document.querySelector('#pick + .rostrum-select')).visibility]") == [True, "rostrum-select", "visible"]
+    # options the page writes later are the choices of the plate
+    page.evaluate("document.getElementById('pick').innerHTML='<option value=\"z\">only one</option>'")
+    page.wait_for_function("document.querySelector('#pick + .rostrum-select .rostrum-select-value > span').textContent==='only one'", timeout=5000)
+    # one choice has nothing to offer, the list stays closed
+    page.mouse.click(x + 10, y + h / 2)
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.querySelector('.rostrum-select-list').hidden") is True
+    assert page.errors == []
+
+
+LONG_PAGE = """async()=>{const {dressSelect}=await import(new URL('../controls/controls.js',location.href).href);
+  const names=['oak','ash','elm','yew','fir','box','bay','fig','lime','pine'];
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="long" aria-label="Tree">'+names.map(n=>`<option value="${n}">${n}</option>`).join('')+'</select>'+
+    '<select id="short" aria-label="Few"><option>one</option><option>two</option></select></p>');
+  const select=document.getElementById('long');window.changes=[];select.addEventListener('change',()=>window.changes.push(select.value));
+  // a page may find words its own way: here a query finds a name that ends with it
+  dressSelect(select,{match:(query,label)=>label.endsWith(query)});dressSelect(document.getElementById('short'));rostrum.settleSoon();}"""
+LONG_ROWS = "[...document.querySelectorAll('.rostrum-select-list:not([hidden]) .rostrum-select-rows button')].map(b=>b.textContent)"
+
+
+@pytest.mark.heavy
+def test_a_long_select_of_one_has_a_search_that_finds_words_the_way_the_page_says(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(LONG_PAGE)
+    page.wait_for_timeout(500)
+    # a click by the locator waits for the plate to stand still, the table may still be laying the object out
+    page.click("#long + .rostrum-select")
+    page.wait_for_selector(LIST, timeout=5000)
+    # the search has the focus, every choice but the chosen one hangs under the plate
+    assert page.evaluate("[document.activeElement.className,document.querySelector('.rostrum-select-list:not([hidden]) .rostrum-select-bulk').offsetParent]") == ["rostrum-select-search", None]
+    assert len(page.evaluate(LONG_ROWS)) == 9
+    page.keyboard.type("e")
+    assert page.evaluate(LONG_ROWS) == ["lime", "pine"]
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('.rostrum-select-list').hidden", timeout=5000)
+    assert page.evaluate("[window.changes,document.getElementById('long').value,document.activeElement.className]") == [["lime"], "lime", "rostrum-select"]
+    # a short select keeps no search and a letter goes to the choice that starts with it
+    page.click("#short + .rostrum-select")
+    page.wait_for_selector(LIST, timeout=5000)
+    assert page.evaluate("[document.activeElement.textContent,document.querySelector('.rostrum-select-list:not([hidden]) .rostrum-select-tools')]") == ["two", None]
+    assert page.errors == []
+
+
+POPUPS_PAGE = """async()=>{const at=name=>new URL('../'+name,location.href).href;
+  const {dressSelect}=await import(at('controls/controls.js'));window.menu=await import(at('controls/menu.js'));
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="pick" aria-label="Kind"><option value="">all kinds</option><option value="a">alpha</option></select>'+
+    '<button type="button" id="opener">more</button></p>');
+  document.body.insertAdjacentHTML('beforeend','<button type="button" id="low" style="position:fixed;left:300px;bottom:6px">low</button>');
+  dressSelect(document.getElementById('pick'));
+  window.openAt=id=>menu.openMenu(document.getElementById(id),{head:'Do',items:[{id:'one',label:'one'},{id:'two',label:'two'},{id:'three',label:'three'}],choose:id=>{window.chosen=id;}});
+  rostrum.settleSoon();}"""
+MENU_STATE = """()=>{const box=document.querySelector('.rostrum-menu');return box?{rows:box.querySelectorAll('button').length,focus:document.activeElement.textContent,
+  above:box.getBoundingClientRect().bottom<=document.getElementById('low').getBoundingClientRect().top+0.5,expanded:document.querySelectorAll('[aria-expanded="true"]').length}:null}"""
+
+
+@pytest.mark.heavy
+def test_one_list_of_the_engine_is_open_at_a_time_and_each_closes_its_own_way(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(POPUPS_PAGE)
+    page.wait_for_timeout(500)
+    page.evaluate("openAt('opener')")
+    opened = page.evaluate(MENU_STATE)
+    assert (opened["rows"], opened["focus"], opened["expanded"]) == (3, "one", 1), opened
+    # the arrows walk the rows of a menu round, Escape closes it and gives the focus back to its button
+    page.keyboard.press("ArrowUp")
+    assert page.evaluate("document.activeElement.textContent") == "three"
+    page.keyboard.press("Escape")
+    assert page.evaluate(MENU_STATE) is None
+    assert page.evaluate("[document.activeElement.id,document.getElementById('opener').getAttribute('aria-expanded')]") == ["opener", "false"]
+    # a menu at the bottom of the frame opens upwards
+    page.evaluate("openAt('low')")
+    assert page.evaluate(MENU_STATE)["above"] is True
+    # a select opened from its plate takes the place of the open menu, only one list is open
+    x, y, w, h = page.evaluate(BOX, PLATE)
+    page.mouse.click(x + w / 2, y + h / 2)
+    page.wait_for_selector(LIST, timeout=5000)
+    assert page.evaluate(MENU_STATE) is None
+    assert page.evaluate("document.querySelectorAll('[aria-expanded=\"true\"]').length") == 1
+    # a move of the camera leaves the select open at its plate and closes a menu
+    page.evaluate("document.dispatchEvent(new Event('scroll',{bubbles:true}))")
+    assert page.evaluate("!!document.querySelector('.rostrum-select-list:not([hidden])')") is True
+    page.keyboard.press("Escape")
+    page.evaluate("openAt('opener')")
+    page.evaluate("document.dispatchEvent(new Event('scroll',{bubbles:true}))")
+    assert page.evaluate(MENU_STATE) is None
+    # a choice closes the menu and is told once
+    page.evaluate("openAt('opener')")
+    page.click(".rostrum-menu button[data-id='two']")
+    assert page.evaluate("[window.chosen,!!document.querySelector('.rostrum-menu')]") == ["two", False]
+    assert page.errors == []
+
+
+UNFOLD_PAGE = """async()=>{const at=name=>new URL('../'+name,location.href).href;
+  const {shareColumns,shareRows}=await import(at('charts/shares.js')),{unfold,unfolded}=await import(at('controls/unfold.js'));
+  const shares=[{name:'a',share:.7},{name:'b',share:.2},{name:'c',share:.1}];
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<table id="rows" style="width:100%"><tbody><tr id="r1" tabindex="0"><td><span data-rostrum-part="id">17</span></td><td>'+shareColumns(shares)+'</td></tr><tr id="r2"><td>x</td><td>y</td></tr></tbody></table>');
+  window.unfolded=unfolded;
+  window.openCard=()=>{const card=document.createElement('div');card.id='card';
+    card.innerHTML='<b data-rostrum-part="id" style="display:block;font-size:2rem">17</b>'+shareRows(shares)+'<p id="more">more</p>';
+    window.handle=unfold(document.getElementById('r1'),card,{onClose:()=>{window.closedCalls=(window.closedCalls||0)+1;}});
+    return window.handle===unfold(document.getElementById('r1'),card);};
+  rostrum.settleSoon();}"""
+PART_BOX = "(sel)=>{const r=document.querySelector(sel).getBoundingClientRect();return [r.left,r.top,r.width,r.height]}"
+HOLD_AT = "(t)=>document.getAnimations().filter(a=>a.effect&&a.effect.target&&a.effect.target.closest('#rows')).map(a=>{a.pause();a.currentTime=t;}).length"
+
+
+@pytest.mark.heavy
+def test_a_row_gives_place_to_its_card_and_what_both_hold_flies_between_them(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(UNFOLD_PAGE)
+    page.wait_for_timeout(600)
+    # the small form: a column per share, taller and bluer with the share, the figures in its title
+    columns = page.evaluate("""()=>{const box=document.querySelector('#r1 .rostrum-share-columns');
+      return {title:box.getAttribute('title'),tall:[...box.children].map(i=>Math.round(i.getBoundingClientRect().height)),colours:new Set([...box.children].map(i=>getComputedStyle(i).backgroundColor)).size};}""")
+    assert columns["title"] == "a 0.700\nb 0.200\nc 0.100"
+    assert columns["tall"][0] > columns["tall"][1] > columns["tall"][2] >= 1 and columns["colours"] == 3
+    word, column = page.evaluate(PART_BOX, '#r1 [data-rostrum-part="id"]'), page.evaluate(PART_BOX, '#r1 [data-rostrum-part="share:a"]')
+    row, under = page.evaluate(PART_BOX, "#r1"), page.evaluate(PART_BOX, "#r2")
+    assert page.evaluate("openCard()") is True, "the same handle while the card is open"
+    assert page.evaluate("[document.getElementById('r1').hidden,document.querySelector('#rows .rostrum-unfold').previousElementSibling.id,document.querySelector('#rows .rostrum-unfold td').colSpan,unfolded(document.getElementById('r1'))===handle]") == [True, "r1", 2, True]
+    # at the first frame everything stands where the row had it: the room ends where the row ended, the row below has not moved,
+    # the word and the mark lie in their old places. Nothing is laid out on the way: only transforms and opacity move
+    assert page.evaluate(HOLD_AT, 0) >= 4
+    page.wait_for_timeout(100)
+    room, below = page.evaluate(PART_BOX, ".rostrum-unfold-room"), page.evaluate(PART_BOX, "#r2")
+    assert abs(room[1] + room[3] - row[1] - row[3]) < 1.5 and abs(below[1] - under[1]) < 1.5, (room, row, below, under)
+    assert page.evaluate("""[...new Set(document.getAnimations().filter(a=>a.effect.target.closest('#rows')).flatMap(a=>a.effect.getKeyframes().flatMap(k=>Object.keys(k))))]
+      .filter(k=>!['offset','easing','composite','computedOffset','transform','transformOrigin','translate','opacity'].includes(k))""") == []
+    flown_word, flown_mark = page.evaluate(PART_BOX, '#card [data-rostrum-part="id"]'), page.evaluate(PART_BOX, '#card [data-rostrum-part="share:a"]')
+    assert abs(flown_word[0] - word[0]) < 1.5 and abs(flown_word[1] + flown_word[3] / 2 - word[1] - word[3] / 2) < 1.5, (flown_word, word)
+    assert all(abs(a - b) < 1.5 for a, b in zip(flown_mark, column)), (flown_mark, column)
+    assert float(page.evaluate("getComputedStyle(document.getElementById('more')).opacity")) == 0
+    # let go, the card stands whole: the mark is a bar now, the largest share is marked, nothing is cut or moving
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_function("!document.querySelector('.rostrum-unfolding')", timeout=5000)
+    bar, opened = page.evaluate(PART_BOX, '#card [data-rostrum-part="share:a"]'), page.evaluate(PART_BOX, ".rostrum-unfold-room")
+    assert bar[2] > bar[3] * 3 and opened[3] > row[3] * 2, (bar, opened, row)
+    assert page.evaluate("[document.querySelector('#card [data-lead]').textContent,document.activeElement.id,getComputedStyle(document.getElementById('more')).opacity]") == ["a", "card", "1"]
+    # Escape inside the card takes it all back and the row has the focus again
+    page.keyboard.press("Escape")
+    assert page.evaluate(HOLD_AT, 299) >= 4
+    page.wait_for_timeout(100)
+    back = page.evaluate(PART_BOX, '#card [data-rostrum-part="share:a"]')
+    assert all(abs(a - b) < 2 for a, b in zip(back, column)), (back, column)
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_function("!document.querySelector('.rostrum-unfold')", timeout=5000)
+    assert page.evaluate("[document.getElementById('r1').hidden,window.closedCalls,document.activeElement.id,unfolded(document.getElementById('r1'))===undefined]") == [False, 1, "r1", True]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_camera_goes_the_least_way_to_what_asks_for_the_nearest_view(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("document.querySelector('#first').insertAdjacentHTML('beforeend','<div style=\"height:1400px\"></div><div id=\"low\" style=\"height:40px\">low</div>');rostrum.settleSoon()")
+    page.wait_for_timeout(800)
+    before = page.evaluate(PART_BOX, "#low")
+    limit = page.evaluate("innerHeight-rostrum.options.bottom")
+    assert before[1] + before[3] > limit, "the mark lies below the frame"
+    page.evaluate("document.getElementById('low').scrollIntoView({block:'nearest'})")
+    page.wait_for_function("Math.abs(document.getElementById('low').getBoundingClientRect().bottom-(innerHeight-rostrum.options.bottom))<2", timeout=10000)
+    page.wait_for_timeout(500)
+    after = page.evaluate(PART_BOX, "#low")
+    # it ends at the lower edge of the frame and has not moved sideways
+    assert abs(after[1] + after[3] - limit) < 2 and abs(after[0] - before[0]) < 1.5, (before, after, limit)
+    # what is in the frame already moves nothing
+    page.evaluate("document.getElementById('low').scrollIntoView({block:'nearest'})")
+    page.wait_for_timeout(600)
+    assert all(abs(a - b) < 1.5 for a, b in zip(page.evaluate(PART_BOX, "#low"), after))
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_tip_leaves_with_what_it_stood_on(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("document.querySelector('#first h3').title='about the first'")
+    x, y, w, h = page.evaluate(BOX, "#first h3")
+    page.mouse.move(x + 20, y + h / 2 - 30)
+    page.mouse.move(x + 20, y + h / 2, steps=3)
+    page.wait_for_function("document.getElementById('rostrumPointTip').style.display==='block'", timeout=5000)
+    # the pointer does not move, what it stands on is hidden by the page
+    page.evaluate("document.querySelector('#first h3').hidden=true")
+    page.wait_for_function("document.getElementById('rostrumPointTip').style.display==='none'", timeout=5000)
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_original_of_a_picture_stands_over_the_table_and_a_ground_lies_where_the_page_says(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{const at=name=>new URL('../'+name,location.href).href;
+      const {PictureView,enlargeButton}=await import(at('pictures/enlarge.js')),{addGround}=await import(at('frame/ground.js'));
+      const dot='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="80"><rect width="40" height="80" fill="teal"/></svg>');
+      window.steps=[];window.closedCalls=0;
+      window.viewer=new PictureView({step:d=>window.steps.push(d),closed:()=>{window.closedCalls++;}});
+      window.showIt=()=>viewer.show({src:dot,name:'one.jpg',note:'<b>first</b> second'});
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<figure class="rostrum-picture" id="pic" style="width:60px"><img src="'+dot+'" alt="">'+enlargeButton('Show the original')+'</figure>');
+      window.ground=addGround({edge:'top',size:60},document.querySelector('main'));window.plain=addGround();}""")
+    assert page.evaluate("[viewer.open,viewer.el.hidden,document.querySelector('#pic .rostrum-picture-enlarge').getAttribute('aria-label')]") == [False, True, "Show the original"]
+    page.evaluate("showIt()")
+    page.wait_for_function("document.querySelector('.rostrum-gallery-view img').naturalWidth>0&&document.querySelector('.rostrum-gallery-view img').style.width!==''", timeout=5000)
+    shown = page.evaluate("""()=>{const v=viewer.el,i=v.querySelector('img').getBoundingClientRect();
+      return [viewer.open,v.hidden,v.querySelector('.rostrum-gallery-name').textContent,v.querySelector('.rostrum-gallery-note').innerHTML,i.height>innerHeight/2,i.bottom<=innerHeight];}""")
+    assert shown == [True, False, "one.jpg", "<b>first</b> second", True, True], shown
+    # the arrows ask for the neighbour and move nothing else, Escape closes and says so once
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    assert page.evaluate("[window.steps,viewer.open,viewer.el.hidden,window.closedCalls]") == [[1, -1], False, True, 1]
+    # a ground lies in the layer the page names, the default one in the body, each with its own parameters
+    assert page.evaluate("""[ground.parentElement.tagName,ground.dataset.edge,Math.round(ground.getBoundingClientRect().height),Math.round(ground.getBoundingClientRect().top),
+      plain.parentElement.tagName,plain.dataset.edge,Math.round(innerHeight-plain.getBoundingClientRect().bottom)]""") == ["MAIN", "top", 60, 0, "BODY", "bottom", 0]
+    page.evaluate("viewer.stop()")
+    assert page.evaluate("document.querySelectorAll('.rostrum-gallery-view').length") == 0
+    assert page.errors == []
+
+
+MANY_PAGE = """async()=>{const {dressSelect}=await import(new URL('../controls/controls.js',location.href).href);
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="many" multiple data-rostrum-all="every kind" aria-label="Kinds">'+
+    '<option value="a" data-note="61%" selected>alpha</option><option value="b" data-note="30%" selected>beta</option><option value="c" data-note="9%" selected>gamma</option></select></p>');
+  const select=document.getElementById('many');window.changes=[];select.addEventListener('change',()=>window.changes.push([...select.selectedOptions].map(o=>o.value).join()));
+  dressSelect(select,{words:{of:'з',pickNone:'none'}});rostrum.settleSoon();}"""
+MANY = "#many + .rostrum-select"
+MANY_STATE = """()=>{const list=document.querySelector('.rostrum-select-list:not([hidden])');
+  return {says:document.querySelector('#many + .rostrum-select .rostrum-select-value > span').textContent,
+    rows:list?[...list.querySelectorAll('.rostrum-select-rows button')].map(b=>[b.querySelector('.rostrum-select-label').textContent,b.querySelector('.rostrum-select-note').textContent,b.getAttribute('aria-selected')]):null,
+    count:list?list.querySelector('.rostrum-select-bulk span').textContent:null,changes:window.changes};}"""
+
+
+@pytest.mark.heavy
+def test_a_select_of_many_picks_with_marks_a_search_and_the_buttons_and_says_it_once_on_closing(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(MANY_PAGE)
+    page.wait_for_timeout(600)
+    # all picked is every kind, as none picked is
+    assert page.evaluate(MANY_STATE)["says"] == "every kind"
+    x, y, w, h = page.evaluate(BOX, MANY)
+    page.mouse.click(x + w / 2, y + h / 2)
+    page.wait_for_selector(LIST, timeout=5000)
+    opened = page.evaluate(MANY_STATE)
+    # every choice is in the menu with its mark and its note, the count says how many are picked
+    assert opened["rows"] == [["alpha", "61%", "true"], ["beta", "30%", "true"], ["gamma", "9%", "true"]] and opened["count"] == "3 з 3"
+    assert page.evaluate("document.activeElement.className") == "rostrum-select-search"
+    page.click(".rostrum-select-list:not([hidden]) button[data-bulk='none']")
+    page.click(".rostrum-select-list:not([hidden]) .rostrum-select-rows button[data-at='1']")
+    picked = page.evaluate(MANY_STATE)
+    # nothing is told while the menu is open, the plate says the one picked
+    assert (picked["says"], picked["count"], picked["changes"]) == ("beta", "1 з 3", [])
+    page.keyboard.type("gam")
+    assert [row[0] for row in page.evaluate(MANY_STATE)["rows"]] == ["gamma"]
+    page.keyboard.press("Enter")
+    page.keyboard.press("Escape")
+    assert [row[0] for row in page.evaluate(MANY_STATE)["rows"]] == ["alpha", "beta", "gamma"], "Escape in the search clears it first"
+    page.click(".rostrum-select-list:not([hidden]) button[data-bulk='invert']")
+    assert page.evaluate(MANY_STATE)["says"] == "alpha"
+    # a press outside closes the menu and the page hears the choice once
+    page.mouse.click(5, 5)
+    page.wait_for_function("document.querySelector('.rostrum-select-list').hidden", timeout=5000)
+    assert page.evaluate(MANY_STATE)["changes"] == ["a"]
+    # the page changes the choice from its code and says so with input
+    page.evaluate("[...document.getElementById('many').options].forEach(o=>{o.selected=o.value!=='a'});document.getElementById('many').dispatchEvent(new Event('input'))")
+    assert page.evaluate(MANY_STATE)["says"] == "2 з 3"
+    assert page.errors == []
+
+
+LIVE_PAGE = """async()=>{const {dressSelect}=await import(new URL('../controls/controls.js',location.href).href);
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="kinds" multiple aria-label="Kinds" data-rostrum-all="every kind" data-rostrum-none="no kind">'+
+    ['oak','ash','elm','yew'].map(n=>`<option value="${n}" selected>${n}</option>`).join('')+'</select></p>');
+  const select=document.getElementById('kinds');window.changes=[];select.addEventListener('change',()=>window.changes.push([...select.selectedOptions].map(o=>o.value).join()));
+  window.handle=dressSelect(select,{live:true,bulk:[{label:'trees with e',title:'only those',replace:true,values:()=>['elm','yew']}],
+    says:picked=>picked.length===2&&picked.includes('oak')?'oak and one more':null});rostrum.settleSoon();}"""
+KINDS = "#kinds + .rostrum-select"
+KINDS_SAY = "document.querySelector('#kinds + .rostrum-select .rostrum-select-value > span').textContent"
+
+
+@pytest.mark.heavy
+def test_a_select_of_many_tells_each_pick_when_live_and_its_buttons_act_on_what_the_search_shows(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(LIVE_PAGE)
+    page.wait_for_timeout(500)
+    assert page.evaluate(KINDS_SAY) == "every kind"
+    page.click(KINDS)
+    page.wait_for_selector(LIST, timeout=5000)
+    # under a search the buttons touch only the choices it shows, and live tells the page at once
+    page.keyboard.type("e")
+    page.click(".rostrum-select-list:not([hidden]) button[data-bulk='none']")
+    assert page.evaluate("window.changes") == ["oak,ash"]
+    assert page.evaluate(KINDS_SAY) == "oak and one more", "the page says what the plate says"
+    # Escape in the search clears it, the buttons then act on every choice
+    page.focus(".rostrum-select-list:not([hidden]) .rostrum-select-search")
+    page.keyboard.press("Escape")
+    page.click(".rostrum-select-list:not([hidden]) button[data-bulk='none']")
+    # with nothing picked the plate says the word for none
+    assert (page.evaluate("window.changes.at(-1)"), page.evaluate(KINDS_SAY)) == ("", "no kind")
+    # a button of the page makes its values the whole choice
+    page.click(".rostrum-select-list:not([hidden]) button[data-bulk='more:0']")
+    assert (page.evaluate("window.changes.at(-1)"), page.evaluate(KINDS_SAY)) == ("elm,yew", "2 of 4")
+    # its title is said by the tip of the table, which takes it into data-tip once the pointer has been there
+    assert page.evaluate("(b=>b.title||b.dataset.tip)(document.querySelector('.rostrum-select-list:not([hidden]) button[data-bulk=\"more:0\"]'))") == "only those"
+    # the handle opens, closes and takes the plate and the menu away with the select
+    page.evaluate("handle.close()")
+    assert page.evaluate("!document.querySelector('.rostrum-select-list:not([hidden])')") is True
+    page.evaluate("handle.open()")
+    assert page.evaluate("!!document.querySelector('.rostrum-select-list:not([hidden])')") is True
+    page.evaluate("handle.remove();document.getElementById('kinds').remove()")
+    assert page.evaluate("[document.querySelectorAll('.rostrum-select-list').length,!!document.querySelector('#first .rostrum-select')]") == [0, False]
+    assert page.errors == []
+
+
+SWITCH_UNFOLD = """async()=>{const at=name=>new URL('../'+name,location.href).href;
+  const {unfold}=await import(at('controls/unfold.js'));
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<table id="rows" style="width:100%"><tbody>'+[1,2,3,4,5,6].map(n=>`<tr id="r${n}"><td>row ${n}</td></tr>`).join('')+'</tbody></table>');
+  window.cards={};
+  window.openRow=n=>{const card=document.createElement('div');card.innerHTML=`<p style="margin:0;height:${100+n*20}px">card ${n}</p>`;window.cards[n]=unfold(document.getElementById('r'+n),card);};
+  // how far above its place a row stands and by what animations
+  window.liftOf=(n,card)=>{const row=document.getElementById('r'+n),el=card?row.nextElementSibling:row,moved=getComputedStyle(el).translate;
+    return {up:-parseFloat(moved.split(' ')[1]||0),animations:el.getAnimations().filter(a=>'translate' in a.effect.getKeyframes()[0]).map(a=>[a.effect.composite,a.effect.getKeyframes().length])};};
+  window.adding=()=>document.getAnimations().filter(a=>a.effect.target&&a.effect.target.closest('#rows')&&a.effect.composite!=='replace').length;
+  // the share of the way the curve of a card has made, read from the browser and not from the module
+  window.easedAt=(t,ms)=>{const probe=document.body.animate([{opacity:1},{opacity:1}],{duration:ms,easing:'cubic-bezier(.2,.8,.2,1)'});
+    probe.pause();probe.currentTime=Math.min(t,ms-0.001);const share=probe.effect.getComputedTiming().progress;probe.cancel();return share;};
+  // the motion is begun and held at its first frame in one call: between two calls a busy machine lets a card finish
+  window.heldFrom=async begin=>{begin();await null;
+    return document.getAnimations().filter(a=>a.effect&&a.effect.target&&a.effect.target.closest('#rows')).map(a=>{a.pause();a.currentTime=0;}).length;};
+  rostrum.settleSoon();}"""
+
+
+@pytest.mark.heavy
+def test_rows_under_a_card_and_under_two_cards_at_once_move_by_one_animation_each_that_holds_the_sum(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(SWITCH_UNFOLD)
+    page.wait_for_timeout(500)
+    tall = page.evaluate("[1,3].map(n=>document.getElementById('r'+n).offsetHeight)")
+    assert page.evaluate("heldFrom(()=>openRow(1))") >= 7
+    # a row under one card: a single animation that replaces, the compositor takes no animation that adds to another
+    assert page.evaluate("[2,3,4,5,6].map(n=>liftOf(n).animations)") == [[["replace", 2]]] * 5 and page.evaluate("adding()") == 0
+    way_a = page.evaluate("document.querySelector('#rows .rostrum-unfold').offsetHeight") - tall[0]
+    assert way_a > 80
+    assert abs(page.evaluate("liftOf(4).up") - way_a) < 1.5
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_function("!document.querySelector('.rostrum-unfolding')", timeout=5000)
+    assert page.evaluate("[2,3,4,5,6].map(n=>[liftOf(n).up,liftOf(n).animations.length])") == [[0, 0]] * 5
+    # the first card closes and the third row opens in the same press: the rows under both have two moves of different lengths
+    page.evaluate("heldFrom(()=>{void cards[1].close();openRow(3);})")
+    way_b = page.evaluate("document.getElementById('r3').nextElementSibling.offsetHeight") - tall[1]
+    assert way_b > 120
+    lifts = page.evaluate("[2,4,5,6].map(n=>liftOf(n).animations)")
+    assert lifts[0] == [["replace", 2]] and page.evaluate("adding()") == 0, lifts
+    assert all(len(row) == 1 and row[0][0] == "replace" and row[0][1] > 20 for row in lifts[1:]), lifts
+    for t in (0, 60, 150, 299, 380, 459):
+        page.evaluate(HOLD_AT, t)
+        closing, opening = page.evaluate("([t])=>[easedAt(t,300),easedAt(t,460)]", [t])
+        closed = way_a * (closing if t < 300 else 1)
+        # under the closing card alone the row goes up by what the card has closed, under both it also comes down as the other opens
+        assert abs(page.evaluate("liftOf(2).up") - closed) < 1.5, (t, closed)
+        # the card that opens stands in the place of a row the closing card moves: it rises with the rows around it, its hidden row moves nowhere
+        assert abs(page.evaluate("liftOf(3,true).up") - closed) < 1.5, (t, closed)
+        assert page.evaluate("liftOf(3).animations") == []
+        for n in (4, 5, 6):
+            assert abs(page.evaluate("liftOf(%d).up" % n) - (closed + way_b * (1 - opening))) < 1.5, (t, n, closed, way_b, opening)
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_function("!document.querySelector('.rostrum-unfolding')&&document.querySelectorAll('#rows .rostrum-unfold').length===1", timeout=5000)
+    # the closed card is gone with its moves, nothing is left on the rows
+    assert page.evaluate("[2,4,5,6].map(n=>[liftOf(n).up,liftOf(n).animations.length])") == [[0, 0]] * 4
+    assert page.evaluate("[document.getElementById('r1').hidden,document.getElementById('r3').hidden]") == [False, True]
+    assert page.evaluate("[liftOf(3,true).up,liftOf(3,true).animations.length]") == [0, 0]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_row_that_comes_back_while_a_card_above_it_closes_goes_on_from_where_its_card_was(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(SWITCH_UNFOLD)
+    page.wait_for_timeout(500)
+    tall = page.evaluate("document.getElementById('r1').offsetHeight")
+    for n in (1, 3):
+        page.evaluate("heldFrom(()=>openRow(%d))" % n)
+        page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+        page.wait_for_function("!document.querySelector('.rostrum-unfolding')", timeout=5000)
+    way_a = page.evaluate("document.getElementById('r1').nextElementSibling.offsetHeight") - tall
+    # both cards close in one press and the lower one is gone first: its row is back in the page under a card that still closes
+    page.evaluate("heldFrom(()=>{void cards[3].close();void cards[1].close();})")
+    assert abs(page.evaluate("liftOf(3,true).up")) < 1.5
+    page.evaluate("(()=>{const card=document.getElementById('r3').nextElementSibling;document.getAnimations().filter(a=>a.effect&&card.contains(a.effect.target)).forEach(a=>a.finish());})()")
+    page.wait_for_function("!document.getElementById('r3').hidden&&document.querySelectorAll('#rows .rostrum-unfold').length===1", timeout=5000)
+    for t in (60, 150, 299):
+        page.evaluate(HOLD_AT, t)
+        closed = way_a * page.evaluate("([t])=>easedAt(t,300)", [t])
+        # the row has the move of the card above it, one animation that replaces, and stands with the rows around it
+        assert page.evaluate("liftOf(3).animations") == [["replace", 2]], t
+        for n in (2, 3, 4):
+            assert abs(page.evaluate("liftOf(%d).up" % n) - closed) < 1.5, (t, n, closed)
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_function("!document.querySelector('#rows .rostrum-unfold')", timeout=5000)
+    assert page.evaluate("[2,3,4].map(n=>[liftOf(n).up,liftOf(n).animations.length])") == [[0, 0]] * 3 and page.evaluate("adding()") == 0
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_row_opens_on_a_plain_press_and_not_when_its_words_are_selected(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{const {onPress}=await import(new URL('../controls/unfold.js',location.href).href);
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<p id="row" style="font-size:20px">report the name of a file</p>');
+      window.presses=0;onPress(document.getElementById('row'),()=>{window.presses++;});rostrum.settleSoon();}""")
+    page.wait_for_timeout(600)
+    x, y, w, h = page.evaluate(BOX, "#row")
+    words = page.evaluate("(()=>{const r=document.createRange();r.selectNodeContents(document.getElementById('row'));const b=r.getBoundingClientRect();return [b.left,b.right,b.top+b.height/2];})()")
+    # words selected by a drag
+    page.mouse.move(words[0] + 2, words[2])
+    page.mouse.down()
+    page.mouse.move(words[1] - 2, words[2], steps=8)
+    page.mouse.up()
+    assert page.evaluate("[window.presses,getSelection().toString().length>5]") == [0, True]
+    # a press held long
+    page.mouse.click(words[1] + 40, words[2])
+    page.mouse.move(words[1] + 30, words[2])
+    page.mouse.down()
+    page.wait_for_timeout(700)
+    page.mouse.up()
+    assert page.evaluate("window.presses") == 1, "the plain click after the selection counts, the held press does not"
+    # a double click selects a word, its second press opens nothing
+    page.mouse.dblclick(words[0] + 20, words[2])
+    assert page.evaluate("window.presses") == 2
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_row_of_words_picks_one_remembers_it_and_walks_with_the_arrows(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{const {dressSegments}=await import('../controls/controls.js'),{createStore}=await import('../lib/util.js');
+      localStorage.removeItem('rows.view');window.said=[];window.picked=[];
+      window.rowStore=createStore('rows.',(what,error)=>said.push(what));
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<div id="row"><button data-value="a">Aa</button><button data-value="b">Bb</button>'
+        +'<button data-value="c" disabled>Cc</button><button data-value="d">Dd</button></div>');
+      window.dressRow=value=>dressSegments(document.getElementById('row'),{value,store:rowStore,key:'view',label:'View',change:v=>picked.push(v),
+        report:(what,error)=>said.push(what+': '+error.message)});
+      window.row=dressRow('b');}""")
+    state = """(()=>{const host=document.getElementById('row');return {value:row.value,role:host.getAttribute('role'),label:host.getAttribute('aria-label'),
+      checked:[...host.children].map(b=>b.getAttribute('aria-checked')),tabs:[...host.children].map(b=>b.tabIndex),picked,
+      stored:localStorage.getItem('rows.view'),focus:document.activeElement.dataset.value||null}})()"""
+    first = page.evaluate(state)
+    assert first["value"] == "b" and first["role"] == "radiogroup" and first["label"] == "View"
+    assert first["checked"] == ["false", "true", "false", "false"] and first["tabs"] == [-1, 0, -1, -1] and first["picked"] == []
+    page.click("#row [data-value='a']")
+    picked = page.evaluate(state)
+    assert picked["value"] == "a" and picked["picked"] == ["a"] and picked["stored"] == '"a"'
+    # the arrows skip what is disabled and take the focus along, the same choice again changes nothing
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    walked = page.evaluate(state)
+    assert walked["value"] == "d" and walked["focus"] == "d" and walked["picked"] == ["a", "b", "d"]
+    page.keyboard.press("Home")
+    page.click("#row [data-value='a']")
+    assert page.evaluate(state)["picked"] == ["a", "b", "d", "a"]
+    # set picks without change, the choice comes back from the store, one no longer among the choices is said and the given one stands
+    page.evaluate("row.set('b')")
+    assert page.evaluate(state)["picked"] == ["a", "b", "d", "a"] and page.evaluate(state)["stored"] == '"b"'
+    page.evaluate("row.remove();window.row=dressRow('a')")
+    assert page.evaluate("row.value") == "b"
+    page.evaluate("row.remove();localStorage.setItem('rows.view','\"gone\"');window.row=dressRow('d')")
+    assert page.evaluate("[row.value,said]") == ["d", ['segments.forgotten:view: the remembered choice "gone" is not among a, b, c, d, "d" stands']]
+    look = page.evaluate("""(()=>{const lit=document.querySelector('#row [aria-checked=true]'),other=document.querySelector('#row [data-value=a]');
+      return [getComputedStyle(lit).fontSize,getComputedStyle(lit).fontWeight,getComputedStyle(other).fontWeight,getComputedStyle(lit).boxShadow!=='none',
+        getComputedStyle(document.getElementById('row')).display]})()""")
+    assert look == ["13px", "400", "300", True, "inline-flex"], look
+    page.evaluate("row.remove()")
+    assert page.evaluate("[document.getElementById('row').getAttribute('role'),document.querySelector('#row [aria-checked]')]") == [None, None]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_gallery_turns_its_pages_with_the_pager_of_the_engine_above_and_under_its_pictures(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{const {Gallery}=await import('../pictures/gallery.js');window.asked=[];
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<div id="pictures" style="width:640px"></div>');
+      const src='data:image/gif;base64,R0lGODlhAQABAAAAACw=',page=(offset,perPage)=>Array.from({length:Math.min(perPage,230-offset)},(_,i)=>'p'+(offset+i));
+      window.gallery=new Gallery(document.getElementById('pictures'),{picture:item=>({key:item,src,name:item}),columns:5,pages:[50,100],
+        load:(offset,perPage)=>{asked.push([offset,perPage]);gallery.show({items:page(offset,perPage),total:230,offset});}});
+      gallery.show({items:page(0,50),total:230,offset:0});}""")
+    state = """[...document.querySelectorAll('#pictures .rostrum-gallery-pager')].map(p=>[p.classList.contains('rostrum-pager'),!!p.querySelector('.rostrum-pager-count'),
+      p.querySelector('.rostrum-pager-page').value,p.querySelector('i').textContent,[...p.querySelectorAll('[data-step]')].map(b=>b.disabled)])"""
+    assert page.evaluate(state) == [[True, False, "1", "of 5 · 230", [True, False]]] * 2
+    # a page is turned under the pictures, typed above them, the count of a page is the gallery's own buttons
+    page.evaluate("document.querySelector('#pictures .rostrum-gallery-foot [data-step=\"1\"]').click()")
+    assert page.evaluate("asked") == [[50, 50]] and page.evaluate(state)[0][2] == "2"
+    page.evaluate("""(()=>{const field=document.querySelector('#pictures .rostrum-gallery-bar .rostrum-pager-page');field.value='9';
+      field.dispatchEvent(new Event('change'));})()""")
+    assert page.evaluate("asked") == [[50, 50], [200, 50]] and page.evaluate(state) == [[True, False, "5", "of 5 · 230", [False, True]]] * 2
+    page.evaluate("document.querySelector('#pictures [data-count=\"100\"]').click()")
+    assert page.evaluate("asked")[-1] == [0, 100] and page.evaluate(state)[1][2:4] == ["1", "of 3 · 230"]
+    sizes = page.evaluate("[...document.querySelectorAll('#pictures .rostrum-gallery-pager [data-step]')].map(b=>[b.offsetWidth,b.offsetHeight])")
+    assert all(size == [44, 34] for size in sizes), sizes
+    page.evaluate("gallery.stop()")
+    assert page.evaluate("document.querySelectorAll('.rostrum-pager-presets').length") == 0
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_pager_and_a_gallery_without_storage_say_so_and_keep_working(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    found = page.evaluate("""async()=>{const {Pager}=await import('../controls/pager.js'),{Gallery}=await import('../pictures/gallery.js');
+      const off=()=>{throw new DOMException('storage is off','SecurityError');},get=Storage.prototype.getItem,set=Storage.prototype.setItem;
+      const said=[],report=(what,error)=>said.push(what+': '+error.message);
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<div id="pages"></div><div id="pictures"></div>');
+      Storage.prototype.getItem=off;Storage.prototype.setItem=off;
+      try{
+        const pager=new Pager(document.getElementById('pages'),{load:()=>{},counts:[50,100],perPage:100,storage:'pager-off',report});
+        pager.setPerPage(50);
+        const gallery=new Gallery(document.getElementById('pictures'),{picture:item=>({key:item,src:'',name:item}),load:()=>{},storage:'gallery-off',report,columns:5});
+        gallery.setColumns(6);
+        return {said,perPage:pager.perPage,columns:gallery.columns};
+      }finally{Storage.prototype.getItem=get;Storage.prototype.setItem=set;}}""")
+    assert found["perPage"] == 50 and found["columns"] == 6
+    assert found["said"] == ["store.read:pager-off: storage is off", "store.write:pager-off: storage is off",
+                             "store.read:gallery-off: storage is off", "store.write:gallery-off: storage is off"], found
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_pager_turns_pages_takes_a_typed_page_and_keeps_its_count_on_one_line(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{const {Pager}=await import(new URL('../controls/pager.js',location.href).href);localStorage.removeItem('pager-test');
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<div id="pages"></div>');window.asked=[];
+      window.pager=new Pager(document.getElementById('pages'),{load:(offset,perPage)=>{window.asked.push([offset,perPage]);pager.show({total:430,offset});},
+        counts:[50,100],perPage:100,storage:'pager-test'});pager.show({total:430,offset:0});rostrum.settleSoon();}""")
+    page.wait_for_timeout(500)
+    state = "[pager.field.value,document.querySelector('#pages i').textContent,[...document.querySelectorAll('#pages [data-step]')].map(b=>b.disabled)]"
+    assert page.evaluate(state) == ["1", "of 5 · 430", [True, False]]
+    # the arrows, the field, the words and the counts stand on one middle line
+    mids = page.evaluate("[...document.querySelectorAll('#pages button,#pages input,#pages i,#pages label')].map(e=>{const r=e.getBoundingClientRect();return Math.round(r.top+r.height/2)})")
+    assert max(mids) - min(mids) <= 1, mids
+    page.click("#pages [data-step='1']")
+    page.fill("#pages .rostrum-pager-page", "4")
+    page.press("#pages .rostrum-pager-page", "Enter")
+    page.fill("#pages .rostrum-pager-page", "40")
+    page.press("#pages .rostrum-pager-page", "Enter")
+    assert page.evaluate("window.asked") == [[100, 100], [300, 100], [400, 100]]
+    assert page.evaluate(state) == ["5", "of 5 · 430", [False, True]]
+    # the count is one field, the usual counts drop under it while it has the focus and it stays readable
+    page.click("#pages .rostrum-pager-count")
+    assert page.evaluate("(()=>{const l=pager.presets;return [l.hidden,[...l.querySelectorAll('button')].map(b=>b.textContent+(b.getAttribute('aria-selected')==='true'?'*':'')),l.dataset.rostrumSharp]})()") == \
+        [False, ["50", "100*"], "#" + page.evaluate("document.querySelector('#pages .rostrum-pager-counts').id")]
+    # another count keeps the first row of the page in view and is remembered, the menu closes and does not come back with the focus
+    page.click(".rostrum-pager-presets [data-count='50']")
+    assert page.evaluate("[window.asked.at(-1),localStorage.getItem('pager-test'),pager.field.value,pager.countField.value,pager.presets.hidden,document.activeElement===pager.countField]") == \
+        [[400, 50], "50", "9", "50", True, True]
+    # any typed count is taken, past the most it is the most
+    page.fill("#pages .rostrum-pager-count", "75")
+    page.press("#pages .rostrum-pager-count", "Enter")
+    page.fill("#pages .rostrum-pager-count", "99999")
+    page.press("#pages .rostrum-pager-count", "Enter")
+    assert page.evaluate("window.asked.slice(-2)") == [[375, 75], [0, 1000]]
+    assert page.evaluate("[pager.countField.value,localStorage.getItem('pager-test')]") == ["1000", "1000"]
+    page.evaluate("pager.destroy()")
+    assert page.evaluate("document.querySelectorAll('.rostrum-pager-presets').length") == 0
+    assert page.errors == []
+
+
+SCROLL_UNFOLD = """async()=>{const {unfold}=await import(new URL('../controls/unfold.js',location.href).href);
+  const head='<thead><tr><th>n</th><th>a name of a column in a few words</th></tr></thead>';
+  const rows=[...Array(30)].map((_,i)=>`<tr id="s${i}" tabindex="0"><td style="height:40px;padding:0">row ${i}</td><td>${i===28?'the widest words of the table are in this row':'x'}</td></tr>`).join('');
+  document.querySelector('#first').insertAdjacentHTML('beforeend','<div id="box" style="height:300px;overflow:auto"><table style="width:100%;border-spacing:0">'+head+'<tbody>'+rows+'</tbody></table></div>');
+  window.openLow=()=>{const card=document.createElement('div');card.innerHTML='<div style="height:260px;min-width:900px">a card wider than the table</div>';window.low=unfold(document.getElementById('s28'),card);};
+  rostrum.settleSoon();}"""
+HOLD_BOX = "(t)=>document.getAnimations().filter(a=>a.effect&&a.effect.target&&a.effect.target.closest&&a.effect.target.closest('#box')).map(a=>{a.pause();a.currentTime=t;}).length"
+ABOVE = "(()=>{const b=document.getElementById('box').getBoundingClientRect();return Math.round((document.getElementById('s27').getBoundingClientRect().top-b.top)*10)/10})()"
+HEADS = "[...document.querySelectorAll('#box th')].map(t=>{const r=t.getBoundingClientRect();return [Math.round(r.left),Math.round(r.width),Math.round(r.height)]})"
+
+
+@pytest.mark.heavy
+def test_a_card_at_the_end_of_a_scrolled_box_opens_and_closes_without_a_jump_of_the_rows(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(SCROLL_UNFOLD)
+    page.wait_for_timeout(500)
+    page.evaluate("(()=>{const b=document.getElementById('box');b.scrollTop=b.scrollHeight})()")
+    before, heads = page.evaluate(ABOVE), page.evaluate(HEADS)
+    # the box scrolls at once to show the card and the rows are moved back as much: the first frame is the page as it was
+    page.evaluate("openLow()")
+    # a card wider than the table and a hidden row that held the widest words leave the columns as they were
+    assert page.evaluate(HEADS) == heads
+    assert page.evaluate(HOLD_BOX, 0) >= 3
+    assert abs(page.evaluate(ABOVE) - before) < 1.5
+    page.evaluate(HOLD_BOX, 459.9)
+    last_frame = page.evaluate(ABOVE)
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_function("!document.querySelector('.rostrum-unfolding')", timeout=5000)
+    opened = page.evaluate(ABOVE)
+    assert opened < before - 100 and abs(last_frame - opened) < 1.5, (before, last_frame, opened)
+    assert page.evaluate(HEADS) == heads
+    # closing: the box comes back by what the card leaves along with the card, the last frame is where the rows stay
+    page.evaluate("void low.close()")
+    page.evaluate(HOLD_BOX, 0)
+    assert abs(page.evaluate(ABOVE) - opened) < 1.5
+    frames = []
+    for t in (60, 120, 180, 240, 299.9):
+        page.evaluate(HOLD_BOX, t)
+        frames.append(page.evaluate(ABOVE))
+    page.evaluate("document.getAnimations().forEach(a=>a.finish())")
+    page.wait_for_function("!document.querySelector('.rostrum-unfold')", timeout=5000)
+    closed = page.evaluate(ABOVE)
+    assert all(b >= a - 0.5 for a, b in zip([opened, *frames], frames)), frames
+    assert abs(frames[-1] - closed) < 1.5 and abs(closed - before) < 1.5, (frames, closed, before)
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_an_object_made_taller_or_lower_gives_its_height_to_the_box_in_it_that_scrolls(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("document.querySelector('#first').insertAdjacentHTML('beforeend','<div id=\"list\" style=\"max-height:200px;overflow:auto\"><div style=\"height:2000px\"></div></div>');rostrum.settleSoon()")
+    page.wait_for_timeout(500)
+    state = "(()=>{const o=document.getElementById('first'),l=document.getElementById('list');return [o.offsetHeight,l.clientHeight,o.classList.contains('rostrum-sized'),l.classList.contains('rostrum-fill'),getComputedStyle(o).overflowY]})()"
+    page.evaluate("rostrum.objectOf(document.getElementById('first')).setSize(undefined,1000)")
+    page.wait_for_timeout(400)
+    tall, box, sized, fill, scrolls = page.evaluate(state)
+    assert tall == 1000 and box > 700 and sized and fill and scrolls == "visible", (tall, box, sized, fill, scrolls)
+    page.evaluate("rostrum.objectOf(document.getElementById('first')).setSize(undefined,300)")
+    page.wait_for_timeout(400)
+    low = page.evaluate(state)
+    assert low[0] == 300 and 0 < low[1] < 300, low
+    # an object given its own height again follows its content, the box keeps the height the site gave it
+    page.evaluate("(()=>{const o=rostrum.objectOf(document.getElementById('first'));delete o.arrangement.sizes[o.key];o.settled();})()")
+    page.wait_for_timeout(400)
+    assert page.evaluate(state)[1:] == [200, False, False, "visible"]
+    assert page.errors == []
+
+
+FIRST_LOOK = """(()=>{const el=document.getElementById('first'),r=el.getBoundingClientRect();
+  return {w:Math.round(r.width),h:Math.round(r.height),css:[el.style.width,el.style.height],order:el.style.getPropertyValue('--rostrum-order')}})()"""
+
+
+@pytest.mark.heavy
+def test_a_scaled_object_grows_as_a_whole_and_lies_over_the_others(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    before = page.evaluate(FIRST_LOOK)
+    page.evaluate("rostrum.objectOf(document.getElementById('first')).setScale(1.5)")
+    page.wait_for_timeout(400)
+    grown = page.evaluate(FIRST_LOOK)
+    # the width inside stays, so what the object holds is laid out as before and only larger
+    assert grown["css"] == before["css"], (before, grown)
+    assert abs(grown["w"] - before["w"] * 1.5) <= 1 and abs(grown["h"] - before["h"] * 1.5) <= 2, (before, grown)
+    assert before["order"] == "" and int(grown["order"]) > 0, (before, grown)
+    page.evaluate("rostrum.objectOf(document.getElementById('first')).setScale(1)")
+    page.wait_for_timeout(400)
+    back = page.evaluate(FIRST_LOOK)
+    assert (back["w"], back["h"], back["css"]) == (before["w"], before["h"], before["css"]), (before, back)
+    # a size the person gave follows the scale too
+    page.evaluate("(()=>{const o=rostrum.objectOf(document.getElementById('first'));o.setSize(500,300);o.setScale(2);})()")
+    page.wait_for_timeout(400)
+    doubled = page.evaluate(FIRST_LOOK)
+    assert (doubled["w"], doubled["h"], doubled["css"]) == (1000, 600, ["500px", "300px"]), doubled
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_a_size_given_by_a_person_is_not_cut_by_the_limits_of_the_site(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("document.head.insertAdjacentHTML('beforeend','<style>#first{max-height:90px;min-width:1500px}</style>');rostrum.settleSoon()")
+    page.wait_for_timeout(500)
+    size = "(()=>{const el=document.getElementById('first');return [el.offsetWidth,el.offsetHeight,el.style.minWidth,el.style.maxHeight]})()"
+    assert page.evaluate(size)[:2] == [1500, 90]
+    page.evaluate("rostrum.objectOf(document.getElementById('first')).setSize(400,500)")
+    page.wait_for_timeout(400)
+    assert page.evaluate(size) == [400, 500, "0px", "none"]
+    # without the size of the person the limits of the site hold again
+    page.evaluate("(()=>{const o=rostrum.objectOf(document.getElementById('first'));delete o.arrangement.sizes[o.key];o.settled();})()")
+    page.wait_for_timeout(400)
+    assert page.evaluate(size) == [1500, 90, "", ""]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_an_object_resized_from_its_menu_lies_over_the_others_and_escape_takes_that_back(chromium, demo_url):
+    page = _demo(chromium, demo_url)
+    order = f"document.querySelector('{NOW}').style.getPropertyValue('--rostrum-order')"
+    assert page.evaluate(order) == ""
+    _open_menu(page, NOW)
+    _act(page, "size")
+    page.mouse.move(900, 600, steps=6)
+    assert int(page.evaluate(order)) > 0
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    assert page.evaluate(order) == ""
+    _open_menu(page, NOW)
+    _act(page, "size")
+    page.mouse.move(900, 600, steps=6)
+    page.mouse.click(900, 600)
+    page.wait_for_timeout(300)
+    assert int(page.evaluate(order)) > 0
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_band_of_the_stops_holds_them_while_a_press_on_them_lasts(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{const {watchBand}=await import(new URL('../frame/stops.js',location.href).href);
+      document.body.insertAdjacentHTML('beforeend','<div id="bar" style="position:fixed;left:0;right:0;bottom:0;height:60px;z-index:50"><button id="stop" style="margin:20px">stop</button></div>');
+      window.pressed=0;document.getElementById('stop').onclick=()=>window.pressed++;window.stopBand=watchBand(document.getElementById('bar'),{band:60});}""")
+    near = "document.getElementById('bar').classList.contains('rostrum-near')"
+    page.mouse.move(300, 400)
+    assert page.evaluate(near) is False
+    x, y, w, h = page.evaluate(BOX, "#stop")
+    page.mouse.move(x + w / 2, y + h / 2, steps=3)
+    assert page.evaluate(near) is True
+    # a hand that trembles during the press leaves the bar where it is, the press lands on the stop
+    page.mouse.down()
+    page.mouse.move(x + w / 2 + 3, y + h / 2 - 4, steps=3)
+    assert page.evaluate(near) is True
+    page.mouse.up()
+    assert page.evaluate(f"[{near},window.pressed]") == [True, 1]
+    # a press that began elsewhere shows nothing when it comes into the band
+    page.mouse.move(300, 400)
+    page.mouse.down()
+    page.mouse.move(x + w / 2, y + h / 2, steps=4)
+    assert page.evaluate(near) is False
+    page.mouse.up()
+    page.evaluate("stopBand()")
+    assert page.evaluate(near) is False and page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_stops_bring_the_camera_to_a_place_and_light_it(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate("""async()=>{const {Stops}=await import(new URL('../frame/stops.js',location.href).href);
+      document.getElementById('second').insertAdjacentHTML('beforeend','<details id="fold"><summary>More</summary><p>inside</p></details>');
+      document.body.insertAdjacentHTML('beforeend','<nav id="stops"></nav>');
+      const first=document.getElementById('first'),second=document.getElementById('second');
+      window.places=()=>[{title:'First',targets:[first]},{title:'Second',targets:[second],lands:document.getElementById('fold')}];
+      window.stops=new Stops(document.getElementById('stops'),{rostrum,home:'Top',band:0});stops.show(places());}""")
+    page.wait_for_timeout(300)
+    bar = """(()=>{const bar=document.getElementById('stops');
+      return {hidden:bar.hidden,words:[...bar.querySelectorAll('button')].map(b=>b.textContent),
+        lit:[...bar.querySelectorAll('button.on')].map(b=>b.textContent),
+        current:[...bar.querySelectorAll('[aria-current]')].map(b=>b.textContent),home:bar.querySelector('.rostrum-stops-home')?.title}})()"""
+    shown = page.evaluate(bar)
+    assert (shown["hidden"], shown["words"], shown["home"]) == (False, ["↑", "First", "Second"], "Top"), shown
+    assert len(shown["lit"]) == 1 and shown["lit"] == shown["current"], shown
+    # the same places keep the buttons, a press goes where the stop lands and opens what is folded there
+    kept = page.evaluate("(()=>{const b=document.querySelectorAll('#stops button')[2];stops.show(places());return b.isConnected})()")
+    assert kept is True
+    page.click("#stops button:nth-of-type(3)")
+    page.wait_for_function("!rostrum.camera.moving", timeout=10000)
+    page.wait_for_timeout(300)
+    pressed = page.evaluate(bar)
+    assert pressed["lit"] == ["Second"] and pressed["current"] == ["Second"], pressed
+    assert page.evaluate("document.getElementById('fold').open") is True
+    assert page.evaluate("stops.held&&stops.held.button.textContent") == "Second"
+    # the camera sent elsewhere lets the frame choose the stop again
+    page.evaluate("rostrum.goHome()")
+    page.wait_for_function("!rostrum.camera.moving", timeout=10000)
+    page.wait_for_timeout(300)
+    assert page.evaluate("stops.held") is None and len(page.evaluate(bar)["lit"]) == 1
+    # no places or a person who switched the bar off hide it, the bar comes back with the places it holds
+    page.evaluate("stops.show([])")
+    assert page.evaluate(bar)["hidden"] is True
+    page.evaluate("stops.show(places());stops.toggle(false)")
+    assert page.evaluate(bar)["hidden"] is True
+    page.evaluate("stops.toggle(true)")
+    assert page.evaluate(bar)["hidden"] is False
+    page.evaluate("stops.destroy()")
+    assert page.evaluate("[document.getElementById('stops').hidden,document.getElementById('stops').children.length]") == [True, 0]
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_appearing_is_turned_off_in_the_settings_and_popups_then_stand_at_once(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    page.evaluate(SELECT_PAGE)
+    page.wait_for_timeout(600)
+    unfolding = "document.getAnimations().filter(a=>a.effect&&a.effect.target&&a.effect.target.closest&&a.effect.target.closest('.rostrum-select-list')).length"
+    x, y, w, h = page.evaluate(BOX, PLATE)
+    opened = f"(()=>{{document.querySelector('{PLATE}').click();return {unfolding};}})()"
+    assert page.evaluate(opened) >= 2, "the rows of a menu come out of its plate"
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(400)
+    assert page.evaluate("[rostrum.appearOn,document.documentElement.hasAttribute('data-rostrum-calm')]") == [True, False]
+    page.evaluate("rostrum.appearOn=false")
+    assert page.evaluate("[rostrum.appearOn,document.documentElement.hasAttribute('data-rostrum-calm'),localStorage.getItem('api-test.rostrumAppear')]") == [False, True, "false"]
+    assert page.evaluate(opened) == 0
+    page.wait_for_selector(LIST, timeout=5000)
+    page.wait_for_timeout(50)
+    assert page.evaluate("document.querySelectorAll('.rostrum-select-list .rostrum-unwritten').length") == 0, "no words are written out"
+    page.keyboard.press("Escape")
+    page.evaluate("rostrum.destroy()")
+    assert page.evaluate("document.documentElement.hasAttribute('data-rostrum-calm')") is False
+    assert page.errors == []
+
+
+@pytest.mark.heavy
+def test_the_line_over_a_hovered_column_is_drawn_whatever_the_page_calls_it(chromium, demo_url):
+    page = _api_page(chromium, demo_url)
+    line = page.evaluate("""async()=>{await import(new URL('../charts/charts.js',location.href).href);const was=ChartCore.names.cross;ChartCore.names.cross='own-cross';
+      const f=ChartCore.frame(400,120,{left:30,right:10,top:10,bottom:20}),html=f.svg()+f.crossing('visibility="hidden"')+'</svg>';ChartCore.names.cross=was;
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<div id="chart">'+html+'</div>');const l=document.querySelector('#chart line');
+      return [l.getAttribute('class'),getComputedStyle(l).strokeWidth];}""")
+    assert line == ["own-cross rostrum-chart-cross", "1px"]
+    assert page.errors == []
+

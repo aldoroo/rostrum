@@ -1,29 +1,31 @@
 /* A page as a camera moving over a table of objects, each with its own place, size, scale and menu
    Everything specific to a site comes in through the options of createRostrum */
-import {Arrangement} from './arrangement.js';
-import {BlackBox} from './blackbox.js';
-import {Camera, CAMERA_F} from './camera.js';
-import {Carry} from './carry.js';
-import {dressControls} from './controls.js';
-import {Emitters} from './emitters.js';
-import {fly} from './flight.js';
-import {Focus} from './focus.js';
-import {Fx} from './fx.js';
-import {Input} from './input.js';
-import {Lanes, lyingOver, measureUnit, reachOf} from './layout.js';
-import {Lazy} from './lazy.js';
-import {Maps} from './maps.js';
-import {Neighbours} from './neighbours.js';
-import {RostrumObject, release, SLIDE_MS} from './object.js';
-import {Popups} from './popups.js';
-import {NAME_ABOVE, Scene} from './scene.js';
-import {Settings} from './settings.js';
-import {linesOf, zonesOf} from './table.js';
-import {Tray} from './tray.js';
-import {Updates} from './updates.js';
-import {coarse, createStore, reducedMotion, targetOf, wallClock} from './util.js';
-import {Workbench} from './workbench.js';
-import {Writing} from './writing.js';
+import {Arrangement} from './table/arrangement.js';
+import {BlackBox} from './lib/blackbox.js';
+import {Camera, CAMERA_F} from './camera/camera.js';
+import {Carry} from './table/carry.js';
+import {dressControls} from './controls/controls.js';
+import {Emitters} from './scene/emitters.js';
+import {fly} from './camera/flight.js';
+import {Focus} from './frame/focus.js';
+import {Fx} from './draw/fx.js';
+import {Input} from './camera/input.js';
+import {Lanes, lyingOver, measureUnit, reachOf} from './table/layout.js';
+import {Lazy} from './draw/lazy.js';
+import {Maps} from './frame/maps.js';
+import {Neighbours} from './table/neighbours.js';
+import {RostrumObject, release, SLIDE_MS} from './table/object.js';
+import {closePopup} from './controls/popup.js';
+import {Popups} from './frame/popups.js';
+import {NAME_ABOVE, Scene} from './scene/scene.js';
+import {Settings} from './frame/settings.js';
+import {fitReadings, objectsOf, ownKeyOf} from './table/surfaces.js';
+import {linesOf, zonesOf} from './table/table.js';
+import {Tray} from './table/tray.js';
+import {Updates} from './draw/updates.js';
+import {coarse, createStore, reducedMotion, targetOf, wallClock} from './lib/util.js';
+import {Workbench} from './table/workbench.js';
+import {Writing} from './draw/writing.js';
 
 const COMPACT_SIDE = 12;
 const COMPACT_GAP = 16;
@@ -33,19 +35,23 @@ const CALM_MS = 180;
 const AHEAD_ACROSS = 1.6;
 const AHEAD_DOWN = 3;
 const AHEAD_REST_MS = 500;
-// a tab whose data take longer than this after the camera has come to rest is drawn without them, its objects may still move when the data arrive
+// a tab whose data take longer than this after the camera rests is drawn without them
 const HOLD_MOST_MS = 6000;
 // outlines get this long before the frame that lays out the contents of the objects
-const OUTLINES_MS = 170;
+const OUTLINES_MS = 90;
 // during a flight the layout follows incoming content at this interval, the landing lays it out anyway
 const SETTLE_AIR_MS = 300;
+// the rail of the tabs stops this far before what the head holds beside it
+const RAIL_GAP = 24;
+// the animation that is held on the plane lasts this long and never plays
+const HELD_MS = 1e9;
 
 const STRINGS = {
   objectMenu: 'Object menu', move: 'Move', resize: 'Change size', pin: 'Hold in frame', unpin: 'Release from frame', dockOff: 'Stop going along', dockOn: 'Go along',
   scale: 'Scale', smaller: 'Smaller', larger: 'Larger', scaleReset: 'Scale 100%', toBench: 'To workbench',
   fromBench: 'Remove from workbench', resetObject: 'Reset object', settings: 'Settings',
   standard: 'Standard arrangement', previous: 'Previous arrangement', takeShot: 'Take a snapshot', shotName: 'Snapshot name',
-  back: 'Go back', dropShot: 'Delete snapshot', flight: 'Flight', look: 'Look', workbench: 'Workbench', tableMap: 'Map of the table', tabMap: 'Map of the tab',
+  back: 'Go back', dropShot: 'Delete snapshot', flight: 'Flight', appear: 'Menus and tips appear', look: 'Look', workbench: 'Workbench', tableMap: 'Map of the table', tabMap: 'Map of the tab',
   benchEmpty: 'Empty. Objects come here from their menu',
 };
 
@@ -84,9 +90,11 @@ const DEFAULTS = {
   navigate: null,
   redraw: () => {},
   afterLayout: () => {},
+  objects: '',
   surfaces: section => [...section.children].filter(el => el.offsetWidth && el.offsetHeight),
-  plan: (tab, items) => items.map(el => ({el, lane: Number(el.dataset.rostrumLane) || 0, span: Number(el.dataset.rostrumSpan) || 2})),
-  ownKey: el => el.dataset.rostrumName || el.id || '',
+  plan: (tab, items) => items.map(el => ({el, lane: Number(el.dataset.rostrumLane) || 0, span: Number(el.dataset.rostrumSpan) || 2,
+    level: el.dataset.rostrumLevel || ''})),
+  ownKey: ownKeyOf,
   tint: () => ({color: [0.52, 0.8, 1], strength: 0.62}),
   report: (name, error) => console.error(`${wallClock()} rostrum: ${name}`, error),
   deliverBlackBox: null,
@@ -106,7 +114,7 @@ const FX_DEFAULTS = {
 /**
  * @typedef {object} FxOptions
  * @property {string} [heads] What is a heading, written out and remembered by its words
- * @property {{cell: string, value: string, label: string}} [reading] A figure, its cell and inside the cell its value and label
+ * @property {{cell: string, value: string, label: string, room?: number | false}} [reading] A figure, its cell, value and label, room is how far a big figure may step over its cell, 10 px by default
  * @property {string} [chartSkip] Pictures that are not charts and are not drawn
  * @property {string} [popups] What comes up over the table, its words are written out
  * @property {string} [focusPopups] Of those, what pulls focus to its words
@@ -116,10 +124,20 @@ const FX_DEFAULTS = {
  */
 
 /**
+ * @typedef {object} TableOptions
+ * @property {string[]} tabs Names of the tabs of this table, the workbench included
+ * @property {Record<string, number[]>} [place] Where its tabs lie
+ * @property {string} [start] The tab to open first
+ * @property {string} [storage] Prefix in browser storage, by default the prefix of the page with the name of the table
+ */
+
+/**
  * @typedef {object} RostrumOptions
  * @property {HTMLElement} frame The element that is the frame of the camera, it stops being a part of the page flow
  * @property {HTMLElement} plane The element that lies on the table and holds one child per tab, id t-NAME, a dialog may lie there too
- * @property {string[]} tabs Names of the tabs, the workbench included
+ * @property {string[]} [tabs] Names of the tabs, the workbench included, a page of several tables names them per table
+ * @property {Record<string, TableOptions>} [tables] Several tables on one page: one lies open, openTable lays another in its place
+ * @property {string} [table] The table to open first, by default the first of tables
  * @property {string} [start] The tab to open first
  * @property {Record<string, number[]>} [place] Where a tab lies on the table as [column, row], a tab left out takes the next free place of the first row
  * @property {string} [storage] Prefix in browser storage
@@ -127,9 +145,10 @@ const FX_DEFAULTS = {
  * @property {HTMLElement|null} [head] The head of the page that stays over a narrow screen, objects start under it
  * @property {HTMLElement|null} [tableMap] Where the map of the table goes, by default it is added to the page
  * @property {string|null} [workbench] The name of the workbench tab, without it there is no workbench
- * @property {(section: HTMLElement) => HTMLElement[]} [surfaces] What counts as an object in a tab
- * @property {(tab: string, items: HTMLElement[]) => {el: HTMLElement, lane: number, span: number, row?: boolean}[]} [plan] The standard place of objects
- * @property {(el: HTMLElement) => string} [ownKey] The stable name of an object, its arrangement is remembered under it
+ * @property {string} [objects] A selector for the objects of a tab, without it every visible child of the tab is an object
+ * @property {(section: HTMLElement) => HTMLElement[]} [surfaces] What counts as an object in a tab, in place of objects
+ * @property {(tab: string, items: HTMLElement[]) => {el: HTMLElement, lane: number, span: number, row?: boolean, level?: string}[]} [plan] The standard place of objects, level names an object before it to stand level with
+ * @property {(el: HTMLElement) => string} [ownKey] The stable name an object is remembered under, by default data-rostrum-name, the id or its own heading
  * @property {(el: Element) => {color: number[], strength: number, edge?: boolean}} [tint] The colour and strength of the light of an element, edge lights it from the left edge
  * @property {string} [accents] What inside objects is lit on its own
  * @property {string} [dock] The instrument of a tab that goes along when the camera moves down the tab
@@ -147,7 +166,7 @@ const FX_DEFAULTS = {
  * @property {Record<string, string>} [strings] The words of the menus
  * @property {FxOptions} [fx] What is a heading, a reading and a popup on this site
  * @property {string} [wheelIgnore] Where the wheel is left to the page
- * @property {false | {scrubbers?: string, switches?: string}} [controls] Which range inputs and switches the table draws its own way, see controls.js, false leaves them all to the page
+ * @property {false | {scrubbers?: string, switches?: string, spans?: string, selects?: string}} [controls] Which range inputs, switches, spans and selects the table draws its own way, see controls.js, false leaves them all to the page
  * @property {number} [compactWidth] Below this width the page is one column, 768 by default
  * @property {{min?: number, max?: number, margin?: number}} [unit] Limits of the width of a column
  * @property {boolean} [scene] false leaves the background to the site with no WebGL table
@@ -168,15 +187,34 @@ const FX_DEFAULTS = {
 export class Rostrum {
   /** @param {RostrumOptions} options */
   constructor(options) {
-    this.options = {...DEFAULTS, ...options, fx: {...FX_DEFAULTS, ...options.fx}};
+    this.given = options;
+    const names = Object.keys(options.tables || {});
+    /** where a person left each table of the page */
+    this.places = new Map();
+    /** the open table of a page that has several, null on a page of one table */
+    this.table = names.length ? (names.includes(options.table) ? options.table : names[0]) : null;
+    this.init();
+    if (options.table && this.table !== options.table) this.report('table', new Error(`no table is called "${options.table}", "${this.table}" opens`));
+  }
+
+  /* everything the engine holds for the open table, first replaces the tab the options name, back is where a person left this table */
+  init(first, back = null) {
+    const options = this.given, own = this.table ? options.tables[this.table] : {};
+    this.options = {...DEFAULTS, ...options, ...own, fx: {...FX_DEFAULTS, ...options.fx}};
+    // each table remembers its own arrangement
+    if (this.table && !own.storage) this.options.storage = `${options.storage || DEFAULTS.storage}${this.table}.`;
+    if (!options.surfaces && this.options.objects) this.options.surfaces = section => objectsOf(section, this.options.objects);
+    if (first) this.options.start = first;
     this.strings = {...STRINGS, ...options.strings};
     this.frame = this.options.frame;
     this.plane = this.options.plane;
     this.frame.dataset.rostrumFrame = '';
     this.plane.dataset.rostrumPlane = '';
+    this.holdPlane();
     document.documentElement.dataset.rostrum = '';
     this.abort = new AbortController();
     this.store = createStore(this.options.storage, (...args) => this.report(...args));
+    this.markCalm();
     const {start, tabs} = this.options;
     if (start && !tabs.includes(start)) this.report('start', new Error(`the tab "${start}" is not among the tabs, the first one opens`));
     this.tab = start && tabs.includes(start) ? start : tabs[0];
@@ -230,10 +268,11 @@ export class Rostrum {
       report: (...args) => this.report(...args),
       listen: (...args) => this.listen(...args),
     }) : null;
-    this.start();
+    this.start(back);
   }
 
-  start() {
+  /* back is where a person left this table, see openTable */
+  start(back = null) {
     const {options} = this, chrome = {viewfinder: true, lens: true, maps: true, settings: true, ...options.chrome};
     for (const [id, name] of [['rostrumViewfinder', 'viewfinder'], ['rostrumLens', 'lens']]) {
       if (!chrome[name]) continue;
@@ -254,6 +293,20 @@ export class Rostrum {
         const button = targetOf(e).closest('button[data-tab]');
         if (button) this.navigate(button.dataset.tab);
       });
+    }
+    if (options.rail) {
+      // the rail shows the buttons of the tabs of this table and no other, how the page had them comes back with destroy
+      this.railWas = new Map();
+      options.rail.querySelectorAll('button[data-tab]').forEach((/** @type {HTMLElement} */ button) => {
+        this.railWas.set(button, button.hidden);
+        button.hidden = !options.tabs.includes(button.dataset.tab);
+      });
+    }
+    if (options.rail && options.head) {
+      // whatever the head holds beside the rail may change its width at any time
+      this.headSizes = new ResizeObserver(() => this.clearRail());
+      this.headSizes.observe(options.head);
+      for (const el of options.head.children) this.headSizes.observe(el);
     }
     this.maps.renderTable();
     this.sizes = new ResizeObserver(() => {
@@ -287,11 +340,14 @@ export class Rostrum {
         this.scene.resize();
         this.collect();
         this.camera.apply();
+        this.clearRail();
       }, 60);
     });
     if (options.scene) {
       try {
         this.scene.start();
+        // without a GPU the processor composes the page, so the stylesheets drop the blur there
+        document.documentElement.toggleAttribute('data-rostrum-software', this.scene.software);
       } catch (error) {
         this.report('scene.start', error);
       }
@@ -315,6 +371,7 @@ export class Rostrum {
       const t = targetOf(e), lying = t.closest && t.closest('[data-rostrum-plane]>.rostrum-ready');
       if (lying && this.tab === tabBeforePress && !this.flight) this.adopt(this.tabOf(lying));
     });
+    if (back && back.tab === this.tab) this.placeBack(back);
     this.camera.placeAt(this.tab);
     this.camera.apply();
     this.collect();
@@ -330,9 +387,78 @@ export class Rostrum {
     this.frame.dispatchEvent(new CustomEvent(`rostrum:${name}`, {detail, bubbles: true}));
   }
 
-  /* undoes everything the engine did to the page */
+  /* Lays another table of the page in place of the open one
+     start is the tab to open there, without it a table opened before comes back where the person left it */
+  openTable(name, start) {
+    const {tables} = this.given;
+    if (!tables || !tables[name]) {
+      this.report('openTable', new Error(`no table is called "${name}", the open one stays`));
+      return;
+    }
+    if (name === this.table) return;
+    if (this.table) this.places.set(this.table, this.placeNow());
+    this.destroy();
+    this.table = name;
+    const back = start ? null : this.places.get(name) || null;
+    this.init(start || (back ? back.tab : undefined), back);
+    this.emit('table', {table: name, tab: this.tab});
+  }
+
+  /* where the person is on the open table, its tab and the camera over every tab */
+  placeNow() {
+    const {camera} = this, from = (tab, at) => {
+      const zone = this.zoneOf(tab);
+      return {x: at.x - zone.x, y: at.y - zone.y, h: at.h};
+    };
+    return {tab: this.tab, pose: from(this.tab, {x: camera.goalX, y: camera.goalY, h: camera.goalH}),
+      byTab: Object.fromEntries(Object.entries(camera.byTab).filter(([tab]) => this.options.tabs.includes(tab)).map(([tab, at]) => [tab, from(tab, at)]))};
+  }
+
+  /* the camera of each tab where a place left by placeNow says, on the grounds as they lie now */
+  placeBack(back) {
+    const on = (tab, at) => {
+      const zone = this.zoneOf(tab);
+      return {x: zone.x + at.x, y: zone.y + at.y, h: at.h};
+    };
+    const byTab = Object.entries({...back.byTab, [back.tab]: back.pose}).filter(([tab]) => this.options.tabs.includes(tab));
+    this.camera.byTab = Object.fromEntries(byTab.map(([tab, at]) => [tab, on(tab, at)]));
+  }
+
+  clearRail() {
+    const {rail, head} = this.options;
+    if (!rail || !head) return;
+    const band = rail.getBoundingClientRect();
+    let end = Infinity;
+    for (const el of head.children) {
+      const box = el.getBoundingClientRect();
+      // only what stands in the band of the rail and starts to the right of its start takes room from it
+      if (box.width > 1 && box.height > 1 && box.bottom > band.top && box.top < band.bottom && box.left > band.left) end = Math.min(end, box.left);
+    }
+    const room = end === Infinity || !band.height ? '' : `${Math.max(0, Math.floor(end - band.left - RAIL_GAP))}px`;
+    if (rail.style.maxWidth !== room) rail.style.maxWidth = room;
+    // buttons that do not fit in the room left are reached by scrolling the rail, they never run under the head
+    const short = !!room && rail.scrollWidth > rail.clientWidth + 1;
+    if (short === this.railShort) return;
+    this.railShort = short;
+    for (const [name, value] of [['overflow-x', 'auto'], ['overflow-y', 'hidden'], ['scrollbar-width', 'none']]) {
+      if (short) rail.style.setProperty(name, value);
+      else rail.style.removeProperty(name);
+    }
+    if (short) this.showOnRail(this.tab);
+  }
+
+  showOnRail(tab) {
+    const button = this.tabButton(tab);
+    if (button) button.scrollIntoView({inline: 'center', block: 'nearest'});
+  }
+
   destroy() {
     this.abort.abort();
+    document.documentElement.removeAttribute('data-rostrum-calm');
+    if (this.headSizes) this.headSizes.disconnect();
+    if (this.options.rail) for (const name of ['max-width', 'overflow-x', 'overflow-y', 'scrollbar-width']) this.options.rail.style.removeProperty(name);
+    this.railShort = false;
+    for (const [button, hidden] of this.railWas || []) button.hidden = hidden;
     this.carry.stop();
     this.camera.stop();
     this.neighbours.stop();
@@ -367,11 +493,17 @@ export class Rostrum {
     }
     if (this.options.rail) this.options.rail.querySelectorAll('button[data-tab]').forEach(button => button.classList.remove('active'));
     this.plane.style.transform = '';
+    if (this.planeHeld) {
+      this.planeHeld.oncancel = null;
+      this.planeHeld.cancel();
+      this.planeHeld = null;
+    }
     delete this.frame.dataset.rostrumFrame;
     delete this.plane.dataset.rostrumPlane;
     const root = document.documentElement;
     delete root.dataset.rostrum;
     delete root.dataset.rostrumNoMaps;
+    delete root.dataset.rostrumSoftware;
     delete root.dataset.rostrumCompact;
   }
 
@@ -402,6 +534,21 @@ export class Rostrum {
     this.store.set('rostrumFlight', on);
   }
 
+  /* whether popups come up with motion and written words, off they stand there at once */
+  get appearOn() {
+    return this.store.get('rostrumAppear', true);
+  }
+
+  set appearOn(on) {
+    this.store.set('rostrumAppear', on);
+    this.markCalm();
+  }
+
+  /* the root says it when appearing is off, the parts of the engine that draw a popup of their own read it there */
+  markCalm() {
+    document.documentElement.toggleAttribute('data-rostrum-calm', !this.appearOn);
+  }
+
   zoneOf(tab) {
     const zone = this.zones.get(tab);
     if (zone) return zone;
@@ -421,8 +568,7 @@ export class Rostrum {
     return reach;
   }
 
-  /* A tab that reaches past its cell moves the following cells away
-     This waits until the camera rests and nothing is being carried, then the open tab stays in the frame and the others slide to their new places */
+  /* A tab that reaches past its cell moves the next cells away, once the camera rests and nothing is carried */
   regrid() {
     const {options, camera} = this;
     if (this.compact || this.carry.active) return;
@@ -457,7 +603,6 @@ export class Rostrum {
     this.slideGrounds(going);
   }
 
-  /* the joints of the table and the names of its grounds follow the grid */
   layGrid() {
     const {options, scene} = this;
     scene.setSeams(linesOf(this.zones));
@@ -492,7 +637,6 @@ export class Rostrum {
     return this.plane.querySelector(`:scope>#t-${CSS.escape(tab)}`);
   }
 
-  /* the section of a tab, moved to its place on the table */
   groundOf(tab) {
     const section = this.sectionOf(tab);
     if (section) {
@@ -597,7 +741,7 @@ export class Rostrum {
     scene.flash({x: at.x, y: at.y, w: r.width * k, h: r.height * k}, options.tint(el).color);
   }
 
-  /* objects of the tab stay unseen, their outlines too, until the data come or HOLD_MOST_MS after the camera rests, so they are drawn once at final size */
+  /* objects of the tab stay unseen until the data come or HOLD_MOST_MS after the camera rests, so they are drawn once at their final size */
   holdDrawing(tab, loaded) {
     const section = this.groundOf(tab);
     if (!section) return;
@@ -684,11 +828,9 @@ export class Rostrum {
     this.neighbours.refresh();
     // what was held to the lens stays with the tab it was held on
     this.held = [];
-    if (this.compact && this.options.rail) {
-      const button = this.tabButton(tab);
-      if (button) button.scrollIntoView({inline: 'center', block: 'nearest'});
-    }
+    if (this.compact || this.railShort) this.showOnRail(tab);
     this.tray.closeAll();
+    closePopup();
     if (this.settings) this.settings.toggle(false);
     this.emit('tab', {tab});
     this.whenCalm().then(() => this.neighbours.readyAround());
@@ -739,8 +881,7 @@ export class Rostrum {
     });
   }
 
-  /* Objects just outside the frame are drawn while the camera stands, so their first repaint stays out of the first frames of a move
-     Each is one piece of lazy work */
+  /* objects just outside the frame are drawn while the camera stands, so a move does not pay for their first drawing */
   lightAhead() {
     clearTimeout(this.aheadTimer);
     this.aheadTimer = setTimeout(() => {
@@ -761,6 +902,21 @@ export class Rostrum {
         });
       }
     }, AHEAD_REST_MS);
+  }
+
+  /* Chromium repaints everything under a will-change layer on every frame of a move, the cost grows with the page
+     Under an animated transform it paints once, so the plane holds an animation of rotate that never plays */
+  holdPlane() {
+    if (!this.plane.animate) return;
+    const held = this.plane.animate([{rotate: '0deg'}], {duration: HELD_MS, fill: 'both'});
+    held.pause();
+    // a page may finish or cancel every animation of the document, this one goes back to its start
+    held.onfinish = () => {
+      held.currentTime = 0;
+      held.pause();
+    };
+    held.oncancel = () => this.holdPlane();
+    this.planeHeld = held;
   }
 
   cameraMoved() {
@@ -826,7 +982,17 @@ export class Rostrum {
     steps.filter(({object, state}) => object.wantsWider(state)).forEach(({object, state}) => object.widen(state, lanes));
     for (const {object, state} of steps) object.measure(state);
     this.shapes[tab] = this.shapeOf(items);
-    const placed = steps.map(({object, state}) => object.place(state, lanes));
+    // an object with a level stands no higher than the object it names, which lies before it on the tab
+    const tops = new Map();
+    const placed = steps.map(({object, state}) => {
+      if (state.level) {
+        if (tops.has(state.level)) state.from = tops.get(state.level);
+        else this.warnOnce(`${tab}:${state.level}`, 'layout', new Error(`an object on the tab ${tab} stands level with "${state.level}", no object of that name lies before it`));
+      }
+      const spot = object.place(state, lanes);
+      if (object.key) tops.set(object.key, spot.y);
+      return spot;
+    });
     const over = new Set(lyingOver(placed));
     for (const p of placed) p.object.el.classList.toggle('rostrum-over', over.has(p));
     const height = `${lanes.height}px`, width = `${lanes.width(lanes.columns)}px`;
@@ -838,13 +1004,13 @@ export class Rostrum {
       this.held = placed.filter(p => p.object.key && p.object.pin).map(p => p.object);
       this.holdFrame();
     }
+    fitReadings(section, this);
     options.afterLayout(section, this);
     return items;
   }
 
   /* Keeps what is held to the lens in place in the frame
-     The instrument of a tab goes along when the camera moves down the tab, sideways it stays so it covers nothing there
-     An instrument the user placed stays where it was put */
+     The instrument of a tab goes along when the camera moves down the tab, until the person places it */
   holdFrame() {
     const section = this.section;
     if (!section) return;

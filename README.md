@@ -1,40 +1,102 @@
 # Rostrum
 
-Rostrum turns a web page into a table seen through a camera. Every block of the page is an object on that table. A visitor can move it, resize it, scale it or copy it to another tab, and the browser remembers where everything was left. The table itself is drawn with WebGL and lit by the objects lying on it.
+Rostrum turns a web page into a pannable, zoomable workspace. Each block of the page becomes an object on a softly lit table, viewed through a camera. Visitors drag to pan, zoom out for an overview and fly between tabs. They can move, resize and pin objects, and the browser remembers their layout.
 
-The name comes from the rostrum camera, a film camera mounted on a stand above a table that moves over the flat work lying under it.
+It's plain JavaScript with no dependencies and no build step. The page is still regular HTML, so text selection, forms and screen readers work as usual.
 
-It has no dependencies and no build step. The files in this repository are what the browser runs.
+**Live demo:** [aldoroo.github.io/rostrum](https://aldoroo.github.io/rostrum/) (the site itself is built with Rostrum)
 
 ![The demo page with its objects on the table](demo/rostrum.png)
 
-## Try it
+The name comes from the rostrum camera, a film camera mounted above a table to shoot flat artwork.
 
-Browsers do not load JavaScript modules from `file://`, so serve the folder with any static server and open `http://localhost:8090/demo/`.
+## Features
+
+### Camera and navigation
+
+- Pan by dragging, with the mouse wheel or with the arrow keys. Zoom with Ctrl + wheel. Camera motion is spring-based, so it always feels smooth.
+- All tabs live on one surface. Click a tab to fly to it, or just pan over.
+- A minimap of the current tab appears at the left edge of the screen, or when you press M.
+- A page can have several tables. Each one remembers the tab and camera position you left it at.
+- The tab bar sits at the bottom, or at the top next to the title.
+- An optional jump bar lists the objects on the current tab and takes you to any of them.
+
+### Objects
+
+- Every object has a menu: move, resize, scale, pin to the viewport, copy to the workbench, reset.
+- Layouts are saved in the browser, and visitors can save and restore named snapshots. Narrow screens get a layout of their own.
+- The workbench is a scratch tab for collecting copies of objects from other tabs. The copies stay live.
+
+### Images
+
+- A gallery with grid and list views, pagination and a thumbnail size slider.
+- Multi-select by click, drag or Shift-click, or select everything across all pages. A bulk action bar shows your own actions for the selection.
+- Per-image menus, status badges and breakdown bars on hover.
+- A lightbox with captions and arrow-key navigation.
+
+### Tables and lists
+
+- Pagination with a page-size picker and a jump-to-page field.
+- Expandable rows: a table row opens into a detail card in place, and shared elements animate between the two.
+- Proportion bars, in a compact form for table cells and a full form with labels.
+- Toggle filters with counts, an autocomplete field for exact values, and a text filter bar with saved presets.
+
+### Form controls
+
+Rostrum restyles your native inputs and leaves them in the DOM, so their values, events and accessibility keep working.
+
+- Range inputs become glass sliders, including a dual-handle range.
+- Toggle switches with a spring-animated knob.
+- Dropdowns with built-in search for long lists. Multi-selects get Select all, Clear and Invert.
+- A segmented control that can remember the last choice.
+- A dropdown menu for buttons.
+- A date range picker with a calendar and time-of-day sliders.
+
+### Charts
+
+- Helpers for hand-drawn SVG and canvas charts: scales, ticks, legends, axes, hit testing and tooltips.
+- Glass-style bars and box plots.
+- Animated transitions when the data changes.
+- SVG `<title>` elements become point labels.
+
+### Popups and tooltips
+
+- Menus and tooltips have no background panel. Rostrum blurs the content around their text instead.
+- Popups open with a short animation and their text is typed out. Both can be turned off in the settings.
+- Native `title` attributes are shown as styled tooltips.
+
+### Loading
+
+- Content appears in stages: first the outline, then shapes, then text. Numbers animate into place.
+- A tab starts loading its data as you approach it and is shown once the data is ready.
+- Objects show a loading indicator while a refresh the visitor asked for is in progress.
+
+### Performance
+
+- Panning doesn't repaint page content.
+- The WebGL background renders less often than the display refreshes and is reprojected in between.
+- Resolution drops automatically on slow machines. Phones and machines without a GPU get a lite mode.
+- A built-in profiler produces a JSON report of what is slow on a given machine.
+
+### Accessibility
+
+- Object menus are available from the keyboard (Shift+F10), and so are moving and resizing.
+- Rostrum respects `prefers-reduced-motion` and Windows high contrast mode.
+- With the custom elements, tabs and objects are exposed to screen readers as named regions and groups.
+
+## Try it locally
+
+Browsers don't load ES modules from `file://`, so start any static server in this folder:
 
 ```bash
 python -m http.server 8090
 ```
 
-## What a visitor can do
+Then open `http://localhost:8090/demo/`.
 
-- Move the camera by dragging anywhere on the table, with the wheel, or with the arrow keys and PageUp and PageDown. The arrows stay with a control that uses them (a list, a slider, a calendar, radio buttons) and with a box in focus that can still scroll that way. Ctrl and the wheel change its height around the pointer.
-- Bring the pointer to the top of an object's right edge. A button shows up and opens the menu of that object: move, change size, hold in the frame, scale, copy to the workbench, reset.
-- From the keyboard, Shift+F10 or the menu key opens the menu of the object the focus is in, with the focus on its first row. The arrows walk the rows, Escape closes the menu and gives the focus back. Move and change size started this way go by the arrows, four times as far with Shift, Enter puts the object down, Escape puts it back.
-- Put an object anywhere, at any size, over other objects too. Its neighbours stay where they are. When it reaches past the cell of its tab, the next tabs move away to make room.
-- Walk to another tab by moving the camera there, since all tabs lie on one table. A tab shows when the camera comes near and opens when the middle of the frame stands on it. A press on the rail flies to the tab over the same table.
-- Take snapshots of an arrangement in the settings menu, go back to any of them, or return to the standard one. Each tab keeps its own. Where the camera stands plays no part in a snapshot.
-- Bring the pointer to the left edge of the frame for the map of the open tab, or press M to keep it up until M or Escape. A press on the map takes the camera there.
-- Collect objects on the workbench, a tab that starts empty. A copy has its own place and size and keeps updating.
-- Use a phone or a tablet. Below 768 px the page becomes one column. A finger scrolls with inertia, a sideways swipe goes to the next tab, two fingers change the height of the camera, and a tap brings up the button of the object's menu.
+## Quick start with HTML only
 
-Objects draw themselves when first seen, the outline in light, then the forms from largest to smallest, then the words from the largest type. Objects just outside the frame are drawn ahead while the camera stands, so the first move on a tab does not pay for their first drawing. When an object is pushed down, its outline goes first and its contents follow by the same curve a moment later. The new part of a grown object shows at once and its outline comes down after it. A later update changes only what differs, also after hours of work, because what a page still shows is remembered longest and places are remembered apart from the rows and cells of tables. When a menu or a tip opens, the camera pulls focus to its words and blurs what lies closest to them, so they need no background.
-
-With `prefers-reduced-motion` the camera stands at its goal at once, with no easing, coast or glide, and a flight lands at once. In Windows high contrast the state drawn by light (the open menu, a pressed facet, the days of a period, the carriage of the rail, the focus of a field) shows as system-colour lines instead. The calendar, the lookup and the selection line keep the focus in the control when Escape closes their list, and a lookup is a combobox with its list for a screen reader. A tab of `<rostrum-table>` is a named region and an object a group named by its first heading.
-
-## Quick start
-
-Copy these files into a `rostrum` folder next to your page. Each `rostrum-object` is one object.
+Copy the engine into a `rostrum` folder next to your page and describe the layout with three custom elements.
 
 ```html
 <!doctype html>
@@ -64,27 +126,30 @@ Copy these files into a `rostrum` folder next to your page. Each `rostrum-object
 </html>
 ```
 
-`elements.css` styles the title and the rail that `rostrum-table` adds to the page. What an object shows inside is up to your own CSS, see `demo/index.html` for an example.
+The content of each object is up to you, and you style it with your own CSS. `elements.css` only styles the title and the tab bar. See `demo/index.html` for a complete example.
 
-| Attribute | On | Meaning |
+| Attribute | Element | Description |
 | --- | --- | --- |
-| `storage` | `rostrum-table` | prefix in browser storage, by default it comes from the path of the page |
-| `workbench`, `workbench-title` | `rostrum-table` | name and title of the workbench tab, leave them out for no workbench |
-| `start` | `rostrum-table` | the tab to open first |
-| `options` | `rostrum-table` | any setting from [Options](#options) that fits in JSON, for example `options='{"strings":{"move":"Move it"}}'` |
-| `name`, `title` | `rostrum-tab` | name of the tab on the table and on the rail |
-| `place` | `rostrum-tab` | where the tab lies as `column,row`, for example `place="1,0"`. A tab without it takes the next free place in the first row |
-| `name` | `rostrum-object` | stable name, the arrangement is remembered under it |
-| `cols` | `rostrum-object` | width in the standard arrangement, 1 or 2 columns, 2 by default |
-| `lane` | `rostrum-object` | 0, 1, 2 and on, the lane in the standard arrangement. A lane is two columns wide and the lanes lie side by side |
+| `storage` | `<rostrum-table>` | Key prefix for saved layouts. Defaults to one derived from the page path |
+| `workbench`, `workbench-title` | `<rostrum-table>` | Enables the workbench tab and sets its name and title |
+| `start` | `<rostrum-table>` | Tab to open first |
+| `rail="top"` | `<rostrum-table>` | Moves the tab bar to the top, next to the title |
+| `stops` | `<rostrum-table>` | Adds the jump bar at the bottom of the screen |
+| `options` | `<rostrum-table>` | Any [engine option](#options) as JSON, for example `options='{"strings":{"move":"Move it"}}'` |
+| `name`, `title` | `<rostrum-tab>` | Tab name and its label in the tab bar |
+| `place` | `<rostrum-tab>` | Position on the table, as `column,row` |
+| `name` | `<rostrum-object>` | Stable name that the object's layout is saved under |
+| `cols` | `<rostrum-object>` | Width in the default layout: 1 or 2 columns (2 by default) |
+| `lane` | `<rostrum-object>` | Lane in the default layout, starting from 0. Each lane is two columns wide |
+| `level` | `<rostrum-object>` | Name of an earlier object to align with. This object starts no higher than that one |
 
-Inside an object, `data-rostrum-reading` with `data-label` and `data-value` makes a figure that runs through digits when it changes. A `<title>` in an SVG shape becomes a label written on the table.
+For a large animated number, add an element with `data-rostrum-reading` that contains `data-label` and `data-value` children.
 
-The element holds the running engine in its `rostrum` property. It also fires `rostrum-ready` with the engine in `detail` as soon as `elements.js` loads, so a listener has to be added before that script.
+`<rostrum-table>` exposes the running engine as its `rostrum` property and fires a `rostrum-ready` event when `elements.js` loads, so attach your listener before that script.
 
-## From code
+## Quick start with JavaScript
 
-`createRostrum` from `index.js` takes over a page you already have. It needs to know what an object is and never looks at what objects show.
+If you already have a page, `createRostrum` can take it over. Tell it where the tabs are and which elements are objects. It doesn't care what's inside them.
 
 ```js
 import {createRostrum} from './rostrum/index.js';
@@ -92,185 +157,129 @@ import {createRostrum} from './rostrum/index.js';
 const rostrum = createRostrum({
   frame: document.querySelector('main'),
   plane: document.querySelector('main .content'),   // one <section id="t-NAME"> per tab
-  tabs: ['bench', 'overview', 'details'],           // the workbench gets its section from the engine
+  tabs: ['bench', 'overview', 'details'],
   start: 'overview',
   workbench: 'bench',
   storage: 'my-site.',
   rail: document.querySelector('nav'),              // buttons with data-tab
   surfaces: section => [...section.querySelectorAll('.card')],
-  ownKey: card => card.id,
   redraw: tab => drawCharts(tab),
 });
 ```
 
-Link `rostrum.css` on such a page. `elements.css` is not needed, the title and the rail are yours to style.
+Include `rostrum.css` on the page. Styling the title and the tab bar is up to you.
 
-### The engine object
+### API
 
-Everything not listed here may change between versions.
-
-| Name | What it does |
+| Method | Description |
 | --- | --- |
-| `open(tab, apply, {walked})` | opens a tab. `apply` runs when the tab comes to the front. `walked` says the camera is already there and nothing has to fly |
-| `tab`, `flight` | the open tab, the flight on its way or `null` |
-| `goHome()` | takes the camera back to the start of the open tab |
-| `collect()` | call it after the page added or removed objects |
-| `settleSoon()` | has objects follow a change of size at the pace of the camera |
-| `isLive(tab)` | true while a tab is open, in the frame or lending objects to the workbench. Keep live updates running only for such tabs |
-| `whenCalm()` | a promise for the moment the camera comes to rest. Rendering takes long tasks and they show as jerks on the move |
-| `turn()` | a promise for the turn of whatever renders into a tab. It comes at once at rest and between camera frames on the move |
-| `later(key, work)` | one piece of drawing in its turn. New work for a key replaces work still waiting under it |
-| `holdDrawing(tab, loaded)` | keeps the objects of a tab unseen, outlines included and with whatever the site adds to the tab meanwhile, until the promise `loaded` settles or 6 s after the camera rests, so nothing moves once it is seen. Give the promise from `apply`, let the fetch run during the flight and lay out the answer after `whenCalm()` |
-| `writeIn(element)` | words a site just changed in place write themselves in |
-| `updating(tabOrElements, loaded)` | use it when a person asks for data again. Objects stand a step back with a point of light running around their edges until the promise settles, then one pass of light goes down them. Do not call it for automatic refreshes |
-| `pointAt(element)` | puts a short light under an element so it can be found again |
-| `roomLight([r, g, b])` | the light of the room as a share of the lamps, `[1, 1, 1]` is the room as built. A site dims or colours it to say something about its own state, the change comes over a second and a half |
-| `drawAgain(element)` | the site hid an object and is about to show it again, it is drawn as the first time when the camera sees it |
-| `drawContent(element)` | all contents of a lit object changed, they are drawn as new under its outline, which stays |
-| `headroom()` | how much the frame covers at its top |
-| `listen(target, type, handler, options)` | adds an event listener that `destroy()` removes |
-| `objectOf(element)` | the object of an element. Its `moveTo(x, y)`, `setSize(w, h)`, `setScale(z)`, `togglePin()` and `reset()` are remembered and laid out as a whole, `zoom` reads the scale |
-| `camera.moveTo(x, y, height)` | moves the camera. `goalX`, `goalY`, `left` and `scale` can be read |
-| `workbench.list`, `workbench.tabs` | what lies on the workbench and where it came from |
-| `destroy()` | stops the engine and puts the page back |
+| `open(tab)` | Switch to a tab with a fly-to animation |
+| `goHome()` | Return to the top of the current tab |
+| `collect()` | Call after adding or removing objects |
+| `settleSoon()` | Call after an object changes size so the layout can reflow |
+| `isLive(tab)` | Whether a tab is currently visible. Use it to pause live updates for hidden tabs |
+| `whenCalm()`, `turn()`, `later(key, work)` | Schedule heavy rendering so it doesn't drop frames while the camera is moving |
+| `holdDrawing(tab, loaded)` | Keep a tab hidden until its data has loaded, so it appears fully rendered |
+| `updating(target, loaded)` | Show a loading indicator on objects until the promise settles |
+| `writeIn(el)`, `drawAgain(el)`, `drawContent(el)` | Replay the entrance animation after you change content |
+| `pointAt(el)` | Briefly highlight an element |
+| `roomLight([r, g, b])` | Dim or tint the scene lighting, for example to signal an app-wide state |
+| `openTable(name, start)` | Switch to another table on a multi-table page. `table` holds the current one |
+| `objectOf(el)` | Get the object for an element. It has `moveTo`, `setSize`, `setScale`, `togglePin` and `reset` |
+| `camera.moveTo(x, y, height)` | Move the camera |
+| `listen(target, type, handler)` | Add an event listener that `destroy()` removes automatically |
+| `destroy()` | Shut the engine down and restore the page |
 
-The frame dispatches `rostrum:tab` when another tab opens, `rostrum:arranged` when an arrangement changes and `rostrum:away` when a tab next to the open one goes out of view.
+The frame element fires `rostrum:tab` when the active tab changes, `rostrum:table` when the active table changes, `rostrum:arranged` when a layout changes and `rostrum:away` when a neighbouring tab leaves the view. Anything not documented here may change between versions.
 
 ### Options
 
-`frame`, `plane` and `tabs` are required. The types are in `RostrumOptions` and `FxOptions` in `index.js`.
+Only `frame`, `plane` and `tabs` are required. See `RostrumOptions` in `index.js` for the full typed list. These are the most common ones.
 
-| Option | Meaning |
+| Option | Description |
 | --- | --- |
-| `frame` | the element that becomes the frame of the camera |
-| `plane` | the element with one child per tab, each with the id `t-NAME` |
-| `tabs` | names of the tabs, the workbench included |
-| `start` | the first tab |
-| `storage` | prefix in browser storage |
-| `place` | where tabs lie, as `{name: [column, row]}` |
-| `rail` | the element holding the tab buttons, each with `data-tab`. The engine takes their clicks and gives the open one the class `active` |
-| `navigate(tab, how)` | called when the rail, the map or the camera asks for a tab. Hand `how` on to `open`. By default it opens the tab |
-| `redraw(tab)` | a size changed, an arrangement was replaced or a tab came into view for the first time, so what is drawn should be drawn again. It must work for tabs that are not open. A returned promise holds the first drawing of a tab coming into view |
-| `afterLayout(section, rostrum)` | called after the objects of a tab took their places |
-| `surfaces(section)` | what counts as an object in a tab. By default the visible children of the tab |
-| `plan(tab, items)` | the standard place of objects as `[{el, lane, span, row}]`. `row: true` starts a new row of the lane, level with its lower column, otherwise an object takes the shorter column. By default from `data-rostrum-lane` and `data-rostrum-span` |
-| `ownKey(el)` | the stable name of an object, by default `data-rostrum-name` or the id. An element without a name gets no menu |
-| `sectionTag` | the element a tab is made of, `section` by default |
-| `left`, `top`, `bottom`, `gap` | where objects start in the frame, what stays free at the bottom, the space between objects |
-| `dock`, `dockTop` | a selector for the instrument of a tab, which goes along when the camera moves down the tab until its menu says otherwise, and where it stands then |
-| `head`, `compactTop` | the head that stays over a narrow screen, and where objects start when there is none |
-| `compactWidth` | below this width the page is one column, 768 by default |
-| `unit` | limits of the width of a column as `{min, max, margin}`, by default 470, 620 and 30 |
-| `tint(el)` | the light of an object as `{color, strength, edge}`. `edge` lights it from its left edge |
-| `accents` | a selector for what inside objects gives its own light |
-| `workbench` | the name of the workbench tab |
-| `objectActions` | more rows in the menu of an object, as `[{id, label, when, run}]` |
-| `limit(x, y, rostrum)` | where the camera may go, returns `{x, y}`. By default it goes anywhere |
-| `scene` | `false` leaves the background to the site, the rest works without the table |
-| `groundNames` | `false` leaves the names of the tabs off the table. By default `titleOf(tab)` is cut into the slab above the ground of each tab and reads from high above, at working height it is gone |
-| `material` | colour of the lamps and of the table, as `{lamp, albedo}` |
-| `chrome` | `{viewfinder, lens, maps, settings}`, `false` takes a part of the frame away |
-| `tableMap` | the element for the map of the table, by default it is added to the page |
-| `looks`, `currentLook`, `chooseLook` | looks offered in the settings menu of a site that has more than one |
-| `switches` | more switches in the settings menu, as `[{id, label, get, set}]` |
-| `fx` | selectors for what is a heading (`heads`), a figure (`reading: {cell, value, label}`), a picture that is not a chart (`chartSkip`), a popup (`popups`, `focusPopups`, `listPopups`, `longPopups`) and a tip (`tipClass`) |
-| `strings` | the words of the menus, see `STRINGS` in `index.js` for the keys |
-| `titleOf(tab)` | the name of a tab in the map |
-| `report(name, error)` | where errors go, by default the console |
-| `deliverBlackBox(last)` | receives the last events of a session that ended without closing. Without this option nothing is recorded |
-| `wheelIgnore`, `handIgnore` | selectors for where the wheel and a press are left to the page |
-| `controls` | `{scrubbers, switches}`, selectors for the range inputs and the switches the table draws its own way (by default `input[type="range"]` and `[role="switch"]`), `false` leaves them all to the page |
+| `frame` | Element that becomes the camera viewport |
+| `plane` | Element that contains one child per tab, each with the id `t-NAME` |
+| `tabs`, `start` | Tab names (including the workbench) and the tab to open first |
+| `place` | Tab positions on the table, as `{name: [column, row]}` |
+| `tables` | Several tables on one page, each as `{tabs, place, start, storage}` |
+| `storage` | Key prefix for saved layouts in browser storage |
+| `rail` | Element that contains the tab buttons, each with a `data-tab` attribute |
+| `workbench` | Name of the workbench tab. Omit it to disable the workbench |
+| `objects` | CSS selector for objects. By default every visible child of a tab is an object |
+| `surfaces(section)` | Function that returns the objects of a tab, for full control over what counts as one |
+| `ownKey(el)` | Returns the stable key an object's layout is saved under. Defaults to `data-rostrum-name`, then the element id, then the heading text |
+| `redraw(tab)` | Called when a tab needs to re-render, for example after a resize or when it first comes into view |
+| `tint(el)`, `accents` | Glow colour of an object, and a selector for elements inside objects that glow on their own |
+| `strings` | Text of the built-in menus. See `STRINGS` in `index.js` for the keys |
+| `scene` | Set to `false` to disable the WebGL background and provide your own |
+| `controls` | Selectors for the inputs Rostrum restyles. Set to `false` to leave all inputs alone |
+| `chrome` | Toggles for built-in UI: `{viewfinder, lens, maps, settings}` |
+| `report(name, error)` | Error handler. Defaults to `console.error` |
 
-### Attributes a page can set
+### Data attributes
 
-| Attribute | Meaning |
+| Attribute | Description |
 | --- | --- |
-| `data-rostrum-hands-off` | pointer and keys stay with the site inside this element, for a map, a canvas you draw on or a slider |
-| `data-rostrum-popup` | marks your own popup. The camera pulls focus to it and its words write themselves out |
-| `data-rostrum-sharp` | on such a popup, a selector looked up in the popup's parent for what must stay readable while it is open |
-| `data-rostrum-about="x y width height"` | on a tip, what it speaks about in shares of the tip's parent. The tip stands beside that and keeps it sharp. Without it the tip follows the pointer |
+| `data-rostrum-hands-off` | Rostrum ignores pointer and keyboard input inside this element. Use it for maps, canvases and custom sliders |
+| `data-rostrum-popup` | Marks a custom popup so it gets the blur and typing effects |
+| `data-rostrum-sharp` | On a popup: selector for content that should stay sharp while the popup is open |
+| `data-rostrum-about="x y w h"` | On a tooltip: the region of its parent it refers to, as fractions. The tooltip is placed next to it |
+| `data-rostrum-appear` | On a popup: `rise` for a short slide-in, or `own` if the popup animates itself |
+| `data-rostrum-fill` | Marks the scrollable area that grows when a visitor makes the object taller |
+| `data-rostrum-plain` | Rostrum doesn't restyle inputs inside this element |
 
-An element on the workbench has `data-rostrum-key="TAB|NAME"`, so a site can style it by tab.
+### What Rostrum changes on your page
 
-A tip kept inside an object stays hidden there and its words show in the one tip of the engine. A host element present when the engine starts steps over to the workbench, an object rendered later is its own host.
+Rostrum takes over scrolling while it's running. `scrollIntoView`, `window.scrollTo` and `window.scrollY` are routed through the camera, and `scroll` events still fire when the camera moves, so existing code keeps working. `destroy()` restores everything. All of the engine's classes, ids and attributes are prefixed with `rostrum`.
 
-### What it takes over
+### Theming
 
-The engine takes the page. While it runs, `Element.prototype.scrollIntoView`, `window.scrollTo` and `window.scrollY` go through the camera, `scrollTo` along y only. A `scroll` event fires on every camera move and page scrolling is off. Code written for an ordinary page keeps working this way. `destroy()` puts all of it back and removes its classes, attributes and inline sizes.
+The look is defined by CSS custom properties at the top of `rostrum.css`. They are declared with zero specificity, so `:root { --rostrum-ink: ... }` in your own CSS overrides them. The default fonts are Windows system fonts, so set your own for other platforms.
 
-Its classes and ids start with `rostrum`. `.rostrum-on-table` marks an object, `.rostrum-open` the open tab, `.rostrum-ready` a tab laid out around it, `.rostrum-in-view` a tab lying in the frame. On a narrow screen the root element has `data-rostrum-compact`. A narrow screen also keeps an arrangement of its own, so what was placed on a wide table stays in reach.
+## Optional modules
 
-### Colours and fonts
+None of these are loaded by default. Import the ones you need. Each module documents its options in a comment above the exported function or class.
 
-The look is made of custom properties at the top of `rostrum.css`, with no specificity, so `:root { --rostrum-ink: ... }` on your page wins. The default fonts in `--rostrum-font` and `--rostrum-mono` are Windows fonts, set your own for other systems.
-
-## Optional parts
-
-The engine does not load these on its own. A page imports what it needs. The options are listed in the comment above each constructor, and the styles are in `rostrum.css`.
-
-| File | Use | What it is |
+| Module | File | Usage |
 | --- | --- | --- |
-| `calendar.js`, `clock.js` | `new PeriodPicker(host, options)` | a period of time with digits that are typed, stepped and pulled, a line of what happened in it and a calendar of the data. `clock.js` adds a ruler of the hours, `options.dates` leaves it out |
-| `facet.js` | `new Facet(host, options)` | a filter as a word with a count. A press shows only these rows, a small word above turns it into the opposite |
-| `selection.js` | `new SelectionLine(host, options)`, `readQuery`, `writeQuery` | a selection typed in words and saved under a name |
-| `lookup.js` | `new Lookup(input, options)` | a field for one exact value that cleans what is typed, offers known values and shows short facts |
-| `controls.js` | `dressControls(root, {scrubbers, switches})`, `dressScrubber(input)`, `dressSwitch(el)` | a range input as a scrubber and an on/off control with a knob on springs, see below |
-| `charts.js` | `globalThis.ChartCore` | helpers for charts whose marks a page draws itself: scales, ticks, legends, canvas axes, the nearest mark, hover tips, `column` for a column drawn as lit glass and `swap` for a redraw in which the marks spring to their new places |
-| `diagnose.js` | `await diagnose(rostrum, options)` | a speed check of the table on the machine where it is slow, see below |
+| Image gallery | `pictures/gallery.js` | `new Gallery(host, {picture, load})`, then call `show({items, total, offset})` with each page |
+| Lightbox | `pictures/enlarge.js` | `new PictureView({step, closed})`, then `show({src, name, note})` |
+| Pagination | `controls/pager.js` | `new Pager(host, {load, counts, perPage})`, then `show({total, offset})` |
+| Expandable rows | `controls/unfold.js` | `unfold(row, card)`. Elements with matching `data-rostrum-part` values animate between the row and the card |
+| Proportion bars | `charts/shares.js` | `shareColumns(shares)` and `shareRows(shares)`, where `shares` is `[{name, share, key}]` |
+| Toggle filter | `controls/facet.js` | `new Facet(host, options)` |
+| Autocomplete field | `controls/lookup.js` | `new Lookup(input, options)` |
+| Text filter bar | `controls/selection.js` | `new SelectionLine(host, options)` |
+| Restyled inputs | `controls/controls.js` | `dressControls(root)`, `dressSelect(select)`, `dressSegments(host)` |
+| Dropdown menu | `controls/menu.js` | `openMenu(anchor, {items, choose})` or `dressMenu(button, give)` |
+| Date range picker | `controls/calendar.js` | `new PeriodPicker(host, options)` |
+| Chart helpers | `charts/charts.js` | `ChartCore.frame`, `ChartCore.column`, `ChartCore.box`, `ChartCore.swap` |
+| Jump bar | `frame/stops.js` | `new Stops(bar, {rostrum})`, then `show([{title, targets}])` |
+| Edge gradient | `frame/ground.js` | `addGround({edge, size})` |
+| Profiler | `lib/diagnose.js` | `diagnose(rostrum)` returns a JSON report. `runDiagnostic(rostrum)` also shows progress and downloads it |
 
-`ChartCore.swap(element, markup)` replaces the markup of a chart. A `rect`, `circle`, `line`, `polyline` or `path` that carries the same `data-m` before and after springs from where it stood to where it stands, one place after another from left to right, a new column grows from its foot. Nothing moves on the first drawing, past 1200 marks or with `prefers-reduced-motion`.
+`charts/charts.js` is a classic script, so load it with a `<script src>` tag before your own code. Rostrum restyles inputs inside the tabs automatically. Call `dressControls` for anything you add outside them.
 
-`charts.js` is a plain script, load it before your own code. `ChartCore.names` holds the classes it writes, a page sets its own there. `rostrum.css` has a plain look for its classes of the cross line, the legend and the prism, with no specificity so a page restyles them freely.
+## How it works
 
-`diagnose(rostrum)` takes about a minute and a half and resolves to one JSON report. It moves the camera, zooms, moves with a menu open, flies to up to three tabs and back, redraws, scrolls the largest scrolling box and hovers the largest chart, then repeats the motion without the scene, without blur, without glow and without all of them. Meanwhile it records every frame, long animation frames with their scripts, long tasks, interactions, requests, DOM mutations, console errors, the time of every engine method and, when the page was served with `Document-Policy: js-profiling`, a sampled JS profile. The report also holds the GPU and whether it is software, the browser, cores, memory and screen. Options: `scale` squeezes the durations, `flightTabs` picks the tabs to fly to, `free` records the person's own work for that many milliseconds instead of the scenario, `onProgress({index, total, name})` shows the progress, `site()` adds the site's own state. Request URLs keep no parameter values and long numbers in messages become `<n>`. The table is left as it was found.
+**Camera.** Camera motion is a critically damped spring, so wheel, drag and release inputs blend smoothly at any refresh rate. At the default zoom level the page is positioned on whole pixels with no 3D transform, which keeps text crisp.
 
-### Scrubbers and switches
+**Background.** The table is a single WebGL fragment shader: a slab under each tab, a few soft lights and the glow of each object. A full render takes most of a frame on an integrated GPU, so Rostrum doesn't render on every frame. Between renders the browser transforms the last image to follow the camera. The table is flat, so this reprojection is accurate, and page content keeps moving at the full refresh rate.
 
-The table draws two controls over what the page already has, so the page keeps its markup, its handlers and its accessibility. `rostrum.dress(root)` dresses what was added outside the plane, the plane itself is dressed whenever its objects are collected. Anything inside `[data-rostrum-plain]` is left alone.
+**Slow devices.** When rendering falls behind, the resolution of the background drops, and it recovers when there is headroom. Phones and machines without a GPU get a lite mode with fewer lights and less frequent renders. Without a GPU, blur effects are turned off.
 
-A range input becomes a scrubber, a strip of glass that is lit up to the value, with tick marks, the value at its right end and, with `data-rostrum-label`, a label at its left. A bright bar marks the place of the hand only while the pointer is over the strip, holds it, or the focus is in it. The input itself lies over the strip unseen, so the drag, the arrow keys and the `input` and `change` events are the ones of the browser, and a value the page writes from its code shows at once. `data-rostrum-ticks` sets the number of marks, 0 hides them. The digits of the value follow `step`.
+**Painting.** Panning shouldn't trigger repaints. The page layer holds a paused animation, which makes Chromium rasterize it once and only composite it afterwards. For the same reason, avoid selectors that match on the `style` attribute and then descend, such as `[style*="overflow"] th`. The engine updates that attribute on every frame.
 
-Anything that says on or off through `aria-checked`, `aria-pressed` or `checked` gets a slot with a knob. At a flip the knob grows long toward where it goes, lands with a small bounce and rounds up again, and the slot takes the colour of "on" (`--rostrum-switch-on`) as the knob arrives. The engine only draws, the page flips the state the way it did before. With `prefers-reduced-motion` the knob stands at its place at once.
+**Known issue.** Don't animate `clip-path` and `filter` on the same element under the camera. On Intel Iris Xe this crashes the tab.
 
-## How it is made
+Rostrum makes no network requests. If you set `deliverBlackBox`, it keeps a short log of recent events in browser storage and passes it to your callback on the next load after a crash.
 
-| File | What it holds |
-| --- | --- |
-| `index.js` | `createRostrum`, the options, the tabs, the layout of a tab |
-| `object.js` | `RostrumObject` with its name, place, size and scale |
-| `table.js`, `neighbours.js` | the grid of tabs, whose cells grow with what lies on them, and the tabs around the open one |
-| `arrangement.js` | the place of everything on one tab, snapshots |
-| `layout.js` | the standard arrangement, lanes of two columns |
-| `camera.js`, `input.js`, `flight.js` | the camera, the input that moves it, the flight between tabs |
-| `scene.js`, `emitters.js`, `pace.js` | the table as one fragment shader, what gives light on it, when it gets more or fewer pixels. The table is made of slabs, one under each tab, lit by wide soft panels turned against its joints. Grains of its coat flare only while the camera moves |
-| `focus.js`, `popups.js` | layers of blur around words, and what comes up over the table |
-| `tray.js`, `carry.js`, `settings.js` | the menu of an object, carrying it, the menu of the frame |
-| `workbench.js` | copies. A copy and its original are one element that moves between tabs, so its ids, handlers and loaders stay alive |
-| `fx.js`, `digits.js`, `writing.js` | the order of drawing, figures running through digits, words written out |
-| `updates.js` | what a person asked for again, the wait on an edge and the pass when data arrive |
-| `lazy.js` | work spread over frames while the camera moves |
-| `maps.js`, `blackbox.js`, `util.js` | the maps of the camera, the last events before a crash, small helpers |
-| `elements.js`, `elements.css` | the engine as HTML elements |
+## Browser support
 
-The code is plain JavaScript modules with types checked by the TypeScript compiler, so a site needs no build and a wrong name is still caught across modules. There is no framework because an object has to move between tabs alive and is written to directly on every frame of the camera.
+Rostrum is developed and tested in Chromium-based browsers. It requires WebGL2 (unless `scene` is `false`), `backdrop-filter`, CSS nesting and CSS `zoom`. Where the CSS Custom Highlight API isn't available, text simply appears without the typing effect.
 
-## Browsers
-
-Rostrum is built and tested on Chromium browsers and has not been tested on others. It needs WebGL2 unless `scene` is `false`, `backdrop-filter` for the focus, CSS nesting and CSS `zoom`. The CSS Custom Highlight API writes out labels, without it they just appear.
-
-The table gives itself fewer pixels when its frames take too long. What counts as too long follows the rhythm of the display, measured from empty frames while the table rests and again every minute. A display or a remote desktop slower than 60 frames a second stretches the limits with it, a faster display tightens them to two thirds. Late frames are weighed against the others, so a movement where every second frame is late lowers the table as surely as a run of late ones. The step down is taken from how late they were, between a half and four fifths of the render scale.
-
-A table that is not slow can still miss frames of a fast display, which shows as small jerks. When about one frame in ten of a movement takes more than a rhythm and a half, the table is drawn on the move into a smaller picture and stretched, down to 0.6 of the render scale. A table that stands is always drawn with all its pixels.
-
-The camera follows its goal as a critically damped spring solved for the whole frame, so its speed has no steps at a turn of the wheel, between two places of the pointer or at the release of a drag, and the way does not depend on the refresh rate. A standing camera gets a push when a goal is set. The last pixels of a move are covered at an even small speed and the goal at working height is a whole pixel, so a move ends without a creep and without a jump.
-
-A machine without a GPU, a phone, and a machine that stays slow at the lowest render scale get the table in lite, with fewer lights, no grains and a draw less often than the frames come. A new draw begins when the GPU has finished the last one and as much time again has passed, so the table never takes more than half of the machine. Between two draws the browser carries the drawn picture along with the camera. The table is flat, so the picture of one place and height is the picture of another moved, scaled and tilted, the lights stay under their objects and the content moves at the full rate of the display. The picture is drawn a little past the frame, towards where the camera is heading and from the height it is rising to. A camera that moved farther than that since the last draw shows the bare background at the edge until the next draw.
-
-Do not animate `clip-path` and `filter` together on anything that can lie under the camera. On Intel Iris Xe the first 3D frame after such an animation kills the tab with `STATUS_BREAKPOINT`.
-
-Rostrum makes no network requests. With `deliverBlackBox` set it keeps the last events in browser storage, along with the GPU name and the end of the user agent, and hands them to that function on the next load.
-
-## Tests
+## Development
 
 ```bash
 npm test
@@ -278,8 +287,10 @@ npm run check
 npm run test:browser
 ```
 
-`npm test` runs the logic tests with Node. `npm run check` is the type check, it fetches TypeScript through `npx` the first time. `npm run test:browser` drives the demo with a real mouse for about ten minutes, it needs Python with `pytest` and `playwright` and Microsoft Edge installed.
+`npm test` runs the unit tests in Node. `npm run check` runs the type check and downloads TypeScript through `npx` the first time. `npm run test:browser` drives the demo with real mouse input and takes about ten minutes. It needs Python with `pytest` and `playwright`, and Microsoft Edge.
+
+The source is plain ES modules with JSDoc types, checked by the TypeScript compiler. There is no build step.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

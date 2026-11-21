@@ -1,5 +1,4 @@
-/* The look of the engine itself, meaning the frame of the camera, objects on the table, their menus and the maps
-   What an object shows inside is up to the site
+/* The look of the engine itself, the frame, objects, their menus and the maps
    A site overrides the tokens below with its own values */
 :where(:root[data-rostrum]) {
   /* стіл темний, тож поля, списки й смуги прокрутки браузер малює темними */
@@ -25,6 +24,8 @@
   --rostrum-autumn: oklch(82% 0.09 55);
   --rostrum-wrong: oklch(78% 0.16 27);
   --rostrum-wrong-line: oklch(72% 0.17 27);
+  --rostrum-share-low: oklch(62% 0.012 240);
+  --rostrum-share-high: oklch(70% 0.19 252);
 }
 
 :root[data-rostrum] {
@@ -67,10 +68,9 @@
   .rostrum-facet:not([data-state="off"]) .rostrum-facet-name { color: var(--rostrum-facet-mark, var(--rostrum-ink)); font-weight: 400; text-shadow: 0 0 11px color-mix(in oklch,var(--rostrum-facet-mark, var(--rostrum-glow)) 70%,transparent); }
   .rostrum-facet:not([data-state="off"]) .rostrum-facet-main b { color: var(--rostrum-facet-mark, var(--rostrum-ink)); opacity: 1; }
 
-  /* a menu open inside an object stands over everything on the table, and the object neither grows nor gets scrollbars for it, also while its blur fades */
+  /* a menu open inside an object stands over everything and the object neither grows nor scrolls for it */
   .rostrum-on-table:has([data-rostrum-popup]:not([hidden]), .rostrum-focus-menu) { overflow: visible !important; z-index: 100002 !important; }
-  /* an element with a backdrop filter is a Backdrop Root, and a blur inside it can see only what that root holds
-     while a popup of an object is open the object drops its own filter, so the field around the popup can blur what lies under the object */
+  /* while a popup of an object is open the object drops its own backdrop filter, so the field around the popup can blur what lies under it */
   .rostrum-on-table.rostrum-on-table.rostrum-on-table:has(.rostrum-focus-inside) { -webkit-backdrop-filter: none; backdrop-filter: none; }
   /* a selection, the active words and the field to type more share one line and the saved selections open under it */
   .rostrum-selection { position: relative; display: flex; flex: 1; min-width: 0; }
@@ -215,8 +215,8 @@
   /* what was moved last lies on top of what it was moved over */
   .rostrum-on-table { position: absolute !important; box-sizing: border-box; margin: 0 !important; max-width: none !important; z-index: var(--rostrum-order, auto); }
   .rostrum-on-table.rostrum-docked { z-index: 99999; }
-  /* The plate of a tab has its own layer before it goes along with the camera, so no move starts with a new layer
-     Only transform is named, a backdrop filter here would make the plate a backdrop root and its popups could not blur the table */
+  /* the plate of a tab gets its own layer before it goes along with the camera
+     only transform, a backdrop filter would keep its popups from blurring the table */
   .rostrum-on-table.rostrum-dock { will-change: transform; }
   .rostrum-on-table.rostrum-pinned { z-index: 100000; transform-origin: 0 0; }
   .rostrum-on-table.rostrum-lifted { z-index: 100001; transform-origin: 0 0; }
@@ -228,8 +228,14 @@
     box-shadow: 0 0 0 1px var(--rostrum-edge), var(--rostrum-line-glow), 0 16px 34px -14px color-mix(in oklch,var(--rostrum-body) 90%,transparent);
   }
 
-  /* corner brackets on an object while its menu is open or while it is carried, and always on what is held to the lens
-     They stay inside the object, because anything past its edge would count as content wider than the object */
+  /* Without a GPU blurring takes the processor most of a frame, so nothing is blurred
+     Glass gets a denser body and the field of a menu or a tip darkens instead */
+  &[data-rostrum-software] *, &[data-rostrum-software] *::before, &[data-rostrum-software] *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  &[data-rostrum-software] .rostrum-focus { background: color-mix(in oklch, var(--rostrum-deep) var(--rostrum-focus-shade, 0%), transparent); }
+  &[data-rostrum-software] .rostrum-on-table.rostrum-on-table:is(.rostrum-docked, .rostrum-pinned, .rostrum-lifted, .rostrum-over) { background: color-mix(in oklch,var(--rostrum-body) 90%,transparent); }
+
+  /* corner brackets on an object while its menu is open, while it is carried and on what is held to the lens
+     They stay inside the object, past its edge they would count as content */
   .rostrum-on-table::after {
     content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .14s; --c: var(--rostrum-ink); --l: 18px;
     background: linear-gradient(var(--c), var(--c)) 0 0 / var(--l) 1.5px, linear-gradient(var(--c), var(--c)) 0 0 / 1.5px var(--l),
@@ -277,8 +283,7 @@
   #rostrumTray .rostrum-tray-scale button { padding: 0; text-align: center; }
   #rostrumTray .rostrum-tray-scale button[data-act="scale-reset"] { font: 400 .6875rem/1 var(--rostrum-mono); font-variant-numeric: tabular-nums; }
 
-  /* the settings open from a sliver in the corner of the screen, invisible until the pointer gets there
-     The corner is the easiest place to reach without looking */
+  /* the settings open from a sliver in the corner, the easiest place to reach without looking */
   #rostrumCorner { position: fixed; right: 0; bottom: 0; z-index: 9; width: 10px; height: 48px; margin: 0; padding: 0; border: 0; border-radius: 0; background: color-mix(in oklch,var(--rostrum-glow) 12%,transparent); box-shadow: inset 1px 0 0 var(--rostrum-glow), inset 0 1px 0 var(--rostrum-glow), 0 0 14px color-mix(in oklch,var(--rostrum-glow) 45%,transparent); opacity: 0; cursor: pointer; transition: opacity .12s; }
   #rostrumCorner:hover, #rostrumCorner[aria-expanded="true"] { opacity: 1; background: color-mix(in oklch,var(--rostrum-glow) 12%,transparent); }
   #rostrumCorner:focus-visible { opacity: 1; outline: 1.5px solid var(--rostrum-ink); outline-offset: -1.5px; }
@@ -351,6 +356,8 @@
 
   /* the carriage on the rail of the tabs stands where the camera is */
   #rostrumRailMark { position: absolute; left: 0; bottom: 0; width: 100px; height: 2px; background: var(--rostrum-ink); box-shadow: 0 0 10px color-mix(in oklch,var(--rostrum-glow) 95%,transparent), 0 0 26px color-mix(in oklch,var(--rostrum-glow) 50%,transparent); transform-origin: 0 0; pointer-events: none; }
+  /* the button of a tab that does not lie on the open table is off the rail, whatever display the page gave its buttons */
+  button[data-tab][hidden] { display: none !important; }
 
   /* з prefers-reduced-motion кнопка меню з'являється на місці, без ковзання */
   @media (prefers-reduced-motion: reduce) {
@@ -426,3 +433,251 @@
   background: color-mix(in oklch, var(--lit) calc(var(--on) * 100%), var(--rostrum-mut)); box-shadow: inset 0 1.5px 0 color-mix(in oklch, white 55%, transparent), 0 0 calc(4px + var(--on) * 8px) color-mix(in oklch, var(--lit) calc(var(--on) * 100%), var(--rostrum-glow)); }
 .rostrum-switch-box { position: absolute; width: 46px; height: 22px; margin: 0; opacity: 0; cursor: pointer; }
 :is([aria-disabled="true"], :disabled) > .rostrum-switch, .rostrum-switch-box:disabled + .rostrum-switch { opacity: .45; cursor: not-allowed; }
+
+/* A choice of one from controls.js dressSegments, a row of words with the chosen one lit on a line of light */
+.rostrum-segments { display: inline-flex; align-items: baseline; gap: 16px; vertical-align: middle; }
+.rostrum-segments > button { all: unset; box-sizing: border-box; padding: 5px 1px; cursor: pointer; white-space: nowrap; text-align: center; text-transform: none; letter-spacing: normal; text-shadow: none; color: var(--rostrum-mut); font-size: .8125rem; font-weight: 300; line-height: normal; transition: color .2s, text-shadow .2s, box-shadow .25s; }
+.rostrum-segments > button:hover { color: var(--rostrum-ink); text-shadow: 0 0 12px color-mix(in oklch, var(--rostrum-glow) 90%, transparent); }
+.rostrum-segments > button[aria-checked="true"] { color: var(--rostrum-ink); font-weight: 400; box-shadow: inset 0 -1px 0 var(--rostrum-glow), 0 4px 8px -5px var(--rostrum-glow); text-shadow: 0 0 11px oklch(84% 0.08 212 / 0.34), 0 0 2px oklch(90% 0.05 212 / 0.5); }
+.rostrum-segments > button:focus-visible { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+.rostrum-segments > button:disabled { opacity: .45; cursor: not-allowed; }
+@media (forced-colors: active) { .rostrum-segments > button[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
+/* A select from controls.js, a plate in corner brackets that says the value
+   Open, the plate is the first row of its menu and the brackets close the whole menu
+   --rostrum-select-line is the colour of the brackets, --rostrum-select-pad the inset of the words */
+.rostrum-select-box { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.rostrum-select, .rostrum-select-list { --rostrum-select-line: var(--rostrum-hair-strong); --rostrum-select-pad: 11px; --rostrum-select-corner: 7px;
+  --rostrum-select-top: linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 0 0 / var(--rostrum-select-corner) 1px no-repeat, linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 0 0 / 1px var(--rostrum-select-corner) no-repeat,
+    linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 100% 0 / var(--rostrum-select-corner) 1px no-repeat, linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 100% 0 / 1px var(--rostrum-select-corner) no-repeat;
+  --rostrum-select-bottom: linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 0 100% / var(--rostrum-select-corner) 1px no-repeat, linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 0 100% / 1px var(--rostrum-select-corner) no-repeat,
+    linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 100% 100% / var(--rostrum-select-corner) 1px no-repeat, linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 100% 100% / 1px var(--rostrum-select-corner) no-repeat; }
+.rostrum-select { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 12px; padding: 5px var(--rostrum-select-pad) 6px; vertical-align: middle; cursor: pointer; white-space: nowrap;
+  letter-spacing: normal; text-transform: none; text-align: left;
+  color: var(--rostrum-ink); font: 300 .875rem/1.35 var(--rostrum-font); background: var(--rostrum-select-top), var(--rostrum-select-bottom); transition: text-shadow .15s; }
+.rostrum-select:hover, .rostrum-select-list { --rostrum-select-line: var(--rostrum-ink); }
+.rostrum-select:hover { text-shadow: var(--rostrum-label-glow); }
+.rostrum-select:focus-visible { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+.rostrum-select:disabled { opacity: .45; cursor: not-allowed; }
+.rostrum-select-value { display: inline-grid; }
+.rostrum-select-value > * { grid-area: 1 / 1; }
+.rostrum-select-sizer { visibility: hidden; }
+.rostrum-select-mark { flex: none; width: 6px; height: 6px; margin: 0 1px 3px 0; border: solid currentColor; border-width: 0 1.2px 1.2px 0; rotate: 45deg; opacity: .8; transition: rotate .18s, margin .18s; }
+.rostrum-select-list { position: fixed; z-index: 1000; box-sizing: border-box; display: flex; flex-direction: column; padding: 0 0 6px; transform-origin: 0 0;
+  background: var(--rostrum-select-top), var(--rostrum-select-bottom); }
+.rostrum-select-list[hidden] { display: none; }
+.rostrum-select-list[data-above] { flex-direction: column-reverse; padding: 6px 0 0; transform-origin: 0 100%; }
+/* the plate as the first row of its menu, its mark turned up */
+.rostrum-select-head { box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 12px; padding: 5px var(--rostrum-select-pad) 6px; cursor: pointer; white-space: nowrap;
+  color: var(--rostrum-ink); font: 300 .875rem/1.35 var(--rostrum-font); text-shadow: var(--rostrum-label-glow);
+  background: linear-gradient(var(--rostrum-hair-strong), var(--rostrum-hair-strong)) var(--rostrum-select-pad) 100% / calc(100% - 2 * var(--rostrum-select-pad)) 1px no-repeat; }
+.rostrum-select-head .rostrum-select-mark { rotate: 225deg; margin-bottom: -3px; }
+.rostrum-select-list[data-above] .rostrum-select-head { background-position: var(--rostrum-select-pad) 0; }
+.rostrum-select-list[data-above] .rostrum-select-head .rostrum-select-mark { rotate: 45deg; margin-bottom: 3px; }
+.rostrum-select-rows { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.rostrum-select-rows > button { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: baseline; padding: 5px var(--rostrum-select-pad); cursor: pointer; white-space: nowrap;
+  color: var(--rostrum-mut); font: 300 .875rem/1.35 var(--rostrum-font);
+  background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) var(--rostrum-select-pad) 0 / calc(100% - 2 * var(--rostrum-select-pad)) 1px no-repeat; }
+.rostrum-select-rows > button:first-child { background-image: none; }
+.rostrum-select-rows > button:hover, .rostrum-select-rows > button:focus-visible { color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+.rostrum-select-rows > button:focus-visible { box-shadow: inset 2px 0 0 var(--rostrum-ink); }
+.rostrum-select-note { margin-left: auto; padding-left: 22px; font: 400 .75rem/1.35 var(--rostrum-mono); font-variant-numeric: tabular-nums; color: var(--rostrum-dim); }
+/* a choice of many: a mark that is full when the choice is picked, a search and the buttons for all, none and the opposite */
+.rostrum-select-check { flex: none; align-self: center; width: 6px; height: 6px; margin: 0 12px 0 2px; rotate: 45deg; box-shadow: inset 0 0 0 1px currentColor; }
+.rostrum-select-rows > button[aria-selected="true"] { color: var(--rostrum-ink); }
+.rostrum-select-rows > button[aria-selected="true"] .rostrum-select-check { background: currentColor; box-shadow: 0 0 6px color-mix(in oklch, var(--rostrum-glow) 70%, transparent); }
+.rostrum-select-tools { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px var(--rostrum-select-pad) 7px;
+  background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) var(--rostrum-select-pad) 100% / calc(100% - 2 * var(--rostrum-select-pad)) 1px no-repeat; }
+.rostrum-select-list .rostrum-select-search { all: unset; box-sizing: border-box; width: 100%; min-width: 12ch; height: auto; margin: 0; padding: 2px 0 4px; border: 0 !important; border-radius: 0; background: none !important;
+  color: var(--rostrum-ink); font: 300 .875rem/1.35 var(--rostrum-font); outline: 0; box-shadow: inset 0 -1px 0 var(--rostrum-hair-strong) !important; }
+.rostrum-select-search::placeholder { color: var(--rostrum-dim); }
+.rostrum-select-list .rostrum-select-search:focus { box-shadow: inset 0 -1px 0 var(--rostrum-ink) !important; }
+.rostrum-select-bulk { display: flex; align-items: baseline; gap: 14px; white-space: nowrap; font: 400 .71875rem/1.3 var(--rostrum-mono); color: var(--rostrum-mut); }
+.rostrum-select-bulk button { all: unset; cursor: pointer; }
+.rostrum-select-bulk button:hover { color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+.rostrum-select-bulk button:focus-visible { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+.rostrum-select-bulk span { margin-left: auto; padding-left: 14px; color: var(--rostrum-dim); font-variant-numeric: tabular-nums; }
+/* a menu of one has no buttons for all, none and the opposite */
+.rostrum-select-bulk[hidden] { display: none; }
+.rostrum-select-nothing { padding: 6px var(--rostrum-select-pad); color: var(--rostrum-dim); font: 400 .75rem/1.3 var(--rostrum-mono); }
+/* the large look: the plate of what a page is about, longer brackets and more air around two-line choices */
+.rostrum-select[data-rostrum-look="large"], .rostrum-select-list[data-rostrum-look="large"] { --rostrum-select-pad: 12px; --rostrum-select-corner: 9px; }
+.rostrum-select[data-rostrum-look="large"] { gap: 14px; padding: 7px var(--rostrum-select-pad) 8px; }
+.rostrum-select-list[data-rostrum-look="large"] .rostrum-select-rows > button { padding: 7px var(--rostrum-select-pad) 6px; }
+
+/* An object a person made taller or lower: its box that scrolls (.rostrum-fill, object.js) takes all the height the rest leaves */
+.rostrum-on-table.rostrum-sized { display: flex !important; flex-direction: column; }
+.rostrum-on-table.rostrum-sized > * { flex: none; }
+.rostrum-on-table.rostrum-sized > .rostrum-fill { flex: 1 1 0; min-height: 0; height: auto !important; max-height: none !important; }
+
+/* A box that scrolls inside an object has a thin hairline bar with no track, lit while the pointer is over it */
+:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *) { scrollbar-width: thin; scrollbar-color: var(--rostrum-hair-strong) transparent; }
+:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *):hover { scrollbar-color: color-mix(in oklch, var(--rostrum-glow) 72%, transparent) transparent; }
+
+/* A pager from pager.js: the field of the count, the arrows, the field of the page and the count of pages on one middle line */
+:where(.rostrum-pager) { display: inline-flex; align-items: center; gap: 26px; font: 400 .75rem/1 var(--rostrum-mono); color: var(--rostrum-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.rostrum-pager-turn) { display: inline-flex; align-items: center; gap: 12px; }
+:where(.rostrum-pager label) { font-size: .65625rem; letter-spacing: .03em; text-transform: uppercase; color: var(--rostrum-dim); }
+:where(.rostrum-pager button) { all: unset; box-sizing: border-box; cursor: pointer; color: var(--rostrum-mut); line-height: 30px; }
+:where(.rostrum-pager button:hover) { color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+:where(.rostrum-pager button:disabled) { opacity: .3; cursor: default; }
+:where(.rostrum-pager button:focus-visible) { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+:where(.rostrum-pager-turn > button) { display: grid; place-items: center; width: 32px; height: 30px; box-shadow: inset 0 0 0 1px var(--rostrum-hair); }
+:where(.rostrum-pager-turn > button:not(:disabled):hover) { box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong), var(--rostrum-line-glow); }
+.rostrum-pager label { display: inline-flex; align-items: center; gap: 8px; height: 30px; margin: 0 !important; padding: 0 !important; line-height: 30px; }
+.rostrum-pager :is(.rostrum-pager-page, .rostrum-pager-count) { all: unset; box-sizing: border-box; width: 5ch; height: 30px !important; min-height: 0 !important; margin: 0; padding: 0 !important; text-align: center; font: 500 .875rem/30px var(--rostrum-mono); color: var(--rostrum-ink);
+  background: none !important; border: 0 !important; box-shadow: inset 0 -1px 0 var(--rostrum-hair-strong) !important; }
+.rostrum-pager :is(.rostrum-pager-page, .rostrum-pager-count):focus { box-shadow: inset 0 -1px 0 var(--rostrum-glow), 0 6px 10px -8px var(--rostrum-glow) !important; }
+:where(.rostrum-pager i) { font-style: normal; line-height: 30px; }
+/* the menu of the counts, a menu of the engine without a plate */
+.rostrum-pager-presets { padding: 2px 0 6px; }
+.rostrum-pager-presets .rostrum-select-rows > button { justify-content: center; font: 400 .8125rem/1.35 var(--rostrum-mono); font-variant-numeric: tabular-nums; }
+.rostrum-pager-presets .rostrum-select-rows > button[aria-selected="true"] { color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+
+/* Shares from shares.js: the size and the colour of a mark both come from --share, which runs from 0 to 1 */
+:where(.rostrum-shares i) { display: block; background: color-mix(in oklch, var(--rostrum-share-high) calc(var(--share) * 100%), var(--rostrum-share-low)); }
+:where(.rostrum-share-columns) { display: inline-flex; align-items: flex-end; gap: 2px; height: 22px; vertical-align: middle; }
+:where(.rostrum-share-columns i) { width: 6px; height: max(1px, calc(var(--share) * 100%)); }
+:where(.rostrum-share-rows) { display: grid; grid-template-columns: max-content max-content minmax(60px, 1fr); align-items: center; gap: 7px 16px; font: 400 .8125rem/1.3 var(--rostrum-mono); font-variant-numeric: tabular-nums; color: var(--rostrum-mut); }
+:where(.rostrum-share-rows [data-lead]) { color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+:where(.rostrum-share-bar) { height: 7px; background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) 0 100% / 100% 1px no-repeat; }
+:where(.rostrum-share-bar i) { height: 100%; width: max(1px, calc(var(--share) * 100%)); }
+
+/* A card from unfold.js in the place of its row: the room keeps the margins of the card inside and is cut to its edge only while it opens or closes */
+:where(.rostrum-unfold-room) { display: flow-root; }
+:where(.rostrum-unfold-room > :focus) { outline: 0; }
+/* in a table the card takes the width of the columns and the hidden row keeps its say in them, so the names of the columns stay */
+tr.rostrum-unfold .rostrum-unfold-room { contain: inline-size; }
+tr.rostrum-unfold-row[hidden] { display: table-row; visibility: collapse; }
+.rostrum-unfolding { overflow: clip; }
+
+/* a grid of pictures with a bar above, a picture carries a mark, shares and a line of two words */
+:where(.rostrum-gallery-bar) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 26px; margin-bottom: 16px; }
+:where(.rostrum-gallery-words, .rostrum-gallery-pager) { display: inline-flex; align-items: baseline; gap: 14px; font: 400 .75rem/1.3 var(--rostrum-mono); color: var(--rostrum-mut); font-variant-numeric: tabular-nums; }
+:where(.rostrum-gallery-words > span) { font-size: .65625rem; text-transform: uppercase; color: var(--rostrum-dim); }
+:where(.rostrum-gallery-pager) { margin-left: auto; }
+:where(.rostrum-gallery-bar button, .rostrum-gallery-foot button) { all: unset; cursor: pointer; color: var(--rostrum-mut); }
+:where(.rostrum-gallery-bar button:hover, .rostrum-gallery-foot button:hover) { color: var(--rostrum-ink); }
+:where(.rostrum-gallery-bar button[aria-pressed="true"]) { color: var(--rostrum-ink); box-shadow: inset 0 -1px 0 var(--rostrum-glow); text-shadow: var(--rostrum-label-glow); }
+:where(.rostrum-gallery-bar button:disabled, .rostrum-gallery-foot button:disabled) { opacity: .3; cursor: default; }
+:where(.rostrum-gallery-bar button:focus-visible, .rostrum-picture-enlarge:focus-visible) { outline: 1.5px solid var(--rostrum-ink); outline-offset: 3px; }
+:where(.rostrum-gallery-grid) { user-select: none; display: grid; grid-template-columns: repeat(var(--rostrum-gallery-columns, 9), minmax(0, 1fr)); gap: 14px 10px; }
+:where(.rostrum-picture) { position: relative; margin: 0; cursor: pointer; user-select: none; text-shadow: none; }
+:where(.rostrum-picture img) { -webkit-user-drag: none; display: block; width: 100%; height: auto; aspect-ratio: var(--rostrum-picture-ratio, auto); background: var(--rostrum-body); box-shadow: inset 0 0 0 1px var(--rostrum-hair); transition: opacity .18s ease-out; }
+:where(.rostrum-picture)::before { content: ""; position: absolute; left: -4px; top: 0; bottom: 27px; width: 2px; background: var(--rostrum-picture-mark, transparent); box-shadow: 0 0 8px var(--rostrum-picture-mark, transparent); }
+:where(.rostrum-picture.rostrum-picked img) { outline: 2px solid var(--rostrum-ink); outline-offset: -2px; }
+:where(.rostrum-picture.rostrum-faded img) { opacity: .36; }
+:where(.rostrum-picture-enlarge) { all: unset; position: absolute; right: 5px; top: 5px; display: grid; place-items: center; width: 24px; height: 24px; cursor: zoom-in; color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); backdrop-filter: blur(6px); opacity: 0; transition: opacity .14s ease-out; }
+:where(.rostrum-picture:hover .rostrum-picture-enlarge, .rostrum-picture-enlarge:focus-visible) { opacity: 1; }
+:where(.rostrum-picture-enlarge:hover) { box-shadow: inset 0 0 0 1px var(--rostrum-ink), var(--rostrum-line-glow); }
+:where(.rostrum-picture-shares) { display: flex; height: 8px; margin-top: 2px; }
+:where(.rostrum-picture-shares i) { height: 100%; }
+:where(.rostrum-picture figcaption) { display: flex; justify-content: space-between; gap: 6px; height: 17px; overflow: hidden; font: 400 .65625rem/17px var(--rostrum-mono); color: var(--rostrum-dim); }
+:where(.rostrum-picture figcaption b) { font-weight: 400; color: var(--rostrum-picture-mark, var(--rostrum-dim)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:where(.rostrum-picture figcaption span) { font-variant-numeric: tabular-nums; color: var(--rostrum-mut); }
+:where(.rostrum-gallery-view) { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 34px 34px 46px; box-sizing: border-box; cursor: zoom-out; user-select: none; background: color-mix(in oklch, var(--rostrum-deep) 64%, transparent); backdrop-filter: blur(14px); }
+:where(.rostrum-gallery-view[hidden]) { display: none; }
+:where(.rostrum-gallery-view img) { flex: none; max-width: 100%; box-shadow: 0 0 60px color-mix(in oklch, var(--rostrum-glow) 26%, transparent); }
+:where(.rostrum-gallery-name) { font: 300 1rem/1.3 var(--rostrum-font); letter-spacing: .08em; color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+:where(.rostrum-gallery-note) { font: 400 .75rem/1.4 var(--rostrum-mono); color: var(--rostrum-mut); font-variant-numeric: tabular-nums; }
+/* the pager of a gallery is the pager of pager.js, a page is turned by a button a hand finds at once */
+:where(.rostrum-gallery-pager button) { display: grid; place-items: center; width: 44px; height: 34px; box-shadow: inset 0 0 0 1px var(--rostrum-hair); }
+:where(.rostrum-gallery-pager button:not(:disabled):hover) { box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong), var(--rostrum-line-glow); }
+:where(.rostrum-gallery-pager) { align-items: center; }
+:where(.rostrum-gallery-foot) { display: flex; justify-content: flex-end; margin-top: 16px; font: 400 .75rem/1.3 var(--rostrum-mono); color: var(--rostrum-mut); font-variant-numeric: tabular-nums; }
+/* a span from controls.js, one strip lit between its two bounds with a value at each end */
+:where(.rostrum-span) { --from: 0; --to: 1; width: 320px; }
+.rostrum-span .rostrum-scrubber-fill { inset: 0 auto 0 calc(var(--from) * 100%); width: calc((var(--to) - var(--from)) * 100%); transition: none;
+  background: color-mix(in oklch, var(--rostrum-glow) 16%, transparent); box-shadow: inset -1.5px 0 0 var(--rostrum-glow), inset 1.5px 0 0 var(--rostrum-glow), 0 0 14px -6px var(--rostrum-glow); }
+.rostrum-span .rostrum-scrubber-bar { transition: opacity .18s linear, transform .25s cubic-bezier(.3,1.5,.5,1); }
+.rostrum-span .rostrum-span-from.rostrum-scrubber-bar { left: calc(var(--from) * 100%); margin-left: 4px; }
+.rostrum-span .rostrum-span-to.rostrum-scrubber-bar { left: calc(var(--to) * 100%); }
+.rostrum-span .rostrum-span-from.rostrum-scrubber-value { right: auto; left: 9px; }
+.rostrum-span .rostrum-scrubber-label { left: 50%; translate: -50% -50%; }
+.rostrum-span > input[type="range"] { pointer-events: none; }
+/* what is picked is counted on the bar */
+:where(.rostrum-gallery-picks b) { font: 500 .875rem/1 var(--rostrum-mono); color: var(--rostrum-ink); }
+/* the box of a picture: faint at rest, clear under the pointer, filled when the picture is picked */
+:where(.rostrum-picture-pick) { position: absolute; left: 5px; top: 5px; display: grid; place-items: center; width: 22px; height: 22px; color: transparent; background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); opacity: .5; transition: opacity .14s ease-out; }
+:where(.rostrum-picture:hover .rostrum-picture-pick) { opacity: 1; box-shadow: inset 0 0 0 1px var(--rostrum-ink); }
+:where(.rostrum-picked .rostrum-picture-pick) { opacity: 1; color: var(--rostrum-deep); background: var(--rostrum-ink); box-shadow: 0 0 12px var(--rostrum-glow); }
+:where(.rostrum-gallery-picking .rostrum-picture:not(.rostrum-picked) img) { opacity: .5; }
+/* the plate of what is picked: glass at the bottom of the frame, over the rail of the tabs, rising while something is picked */
+:where(.rostrum-pickbar) { position: fixed; left: 50%; bottom: var(--rostrum-pickbar-bottom, 64px); z-index: 89; display: flex; align-items: center; gap: 22px; padding: 10px 22px; box-sizing: border-box; max-width: calc(100vw - 32px); white-space: nowrap; color: var(--rostrum-ink); font: 300 .875rem/1.3 var(--rostrum-font); background: color-mix(in oklch, var(--rostrum-body) 34%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 0 0 1px var(--rostrum-edge), var(--rostrum-line-glow), 0 16px 34px -14px color-mix(in oklch, var(--rostrum-body) 90%, transparent); translate: -50% 14px; opacity: 0; visibility: hidden; transition: translate .2s cubic-bezier(.2,.8,.2,1), opacity .16s ease-out, visibility 0s linear .2s; }
+:where(.rostrum-pickbar.rostrum-pickbar-on) { translate: -50% 0; opacity: 1; visibility: visible; transition: translate .2s cubic-bezier(.2,.8,.2,1), opacity .16s ease-out, visibility 0s; }
+:where([data-rostrum-software] .rostrum-pickbar) { background: color-mix(in oklch, var(--rostrum-body) 90%, transparent); }
+:where(.rostrum-pickbar-count) { font: 400 .6875rem/1 var(--rostrum-mono); text-transform: uppercase; color: var(--rostrum-mut); }
+:where(.rostrum-pickbar-count b) { margin-right: 4px; font: 500 1rem/1 var(--rostrum-mono); color: var(--rostrum-ink); font-variant-numeric: tabular-nums; }
+:where(.rostrum-pickbar button) { all: unset; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--rostrum-pickbar-mark, var(--rostrum-mut)); }
+:where(.rostrum-pickbar button:is(:hover, :focus-visible, [aria-expanded="true"])) { color: var(--rostrum-pickbar-mark, var(--rostrum-ink)); text-shadow: var(--rostrum-label-glow); }
+:where(.rostrum-pickbar button:focus-visible) { outline: 1.5px solid var(--rostrum-ink); outline-offset: 3px; }
+:where(.rostrum-pickbar [data-plate="none"]) { padding-left: 22px; box-shadow: inset 1px 0 0 var(--rostrum-hair-strong); }
+@media (prefers-reduced-motion: reduce) { :where(.rostrum-pickbar, .rostrum-pickbar.rostrum-pickbar-on) { transition: none; } }
+:where(.rostrum-picture-name) { display: none; }
+/* rows: the picture small at the left, then its name, the word of its label, the shares and the value */
+:where(.rostrum-gallery-rows .rostrum-gallery-grid) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+:where(.rostrum-gallery-rows .rostrum-picture) { display: grid; grid-template-columns: 64px minmax(0, 2fr) minmax(0, 1fr) minmax(120px, 2fr) 7ch auto; align-items: center; gap: 0 18px; padding: 5px 78px 5px 40px; box-shadow: inset 0 -1px 0 var(--rostrum-hair); }
+:where(.rostrum-gallery-rows .rostrum-picture:hover) { background: color-mix(in oklch, var(--rostrum-glow) 5%, transparent); }
+:where(.rostrum-gallery-rows .rostrum-picture)::before { left: 0; top: 5px; bottom: 5px; }
+:where(.rostrum-gallery-rows .rostrum-picture img) { width: 64px; }
+:where(.rostrum-gallery-rows .rostrum-picture-pick) { left: 9px; top: 50%; translate: 0 -50%; }
+:where(.rostrum-gallery-rows .rostrum-picture-enlarge) { right: 9px; top: 50%; translate: 0 -50%; opacity: .5; }
+:where(.rostrum-gallery-rows .rostrum-picture-name) { display: block; order: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 .75rem/1.3 var(--rostrum-mono); color: var(--rostrum-mut); }
+:where(.rostrum-gallery-rows .rostrum-picture figcaption) { display: contents; }
+:where(.rostrum-gallery-rows .rostrum-picture figcaption b) { order: 2; font-size: .75rem; }
+:where(.rostrum-gallery-rows .rostrum-picture-shares) { order: 3; height: 8px; margin: 0; }
+:where(.rostrum-gallery-rows .rostrum-picture figcaption span) { order: 4; text-align: right; font-size: .75rem; }
+/* looks of a button, chosen apart from what the button does: the lines of the menu button of an object, or a small plate */
+:where(.rostrum-button) { all: unset; box-sizing: border-box; cursor: pointer; }
+:where(.rostrum-button[data-rostrum-look="notch"]) { width: 18px; height: 24px; background: repeating-linear-gradient(to bottom, var(--rostrum-glow) 0 1px, transparent 1px 5px) center / 6px 16px no-repeat; }
+:where(.rostrum-button[data-rostrum-look="notch"]:is(:hover, [aria-expanded="true"])) { background: repeating-linear-gradient(to bottom, var(--rostrum-ink) 0 1px, transparent 1px 5px) center / 8px 16px no-repeat; filter: drop-shadow(0 0 5px color-mix(in oklch, var(--rostrum-glow) 90%, transparent)); }
+:where(.rostrum-button[data-rostrum-look="plate"]) { display: inline-grid; place-items: center; min-width: 24px; height: 24px; color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); }
+:where(.rostrum-button[data-rostrum-look="plate"]:is(:hover, [aria-expanded="true"])) { box-shadow: inset 0 0 0 1px var(--rostrum-ink), var(--rostrum-line-glow); }
+:where(.rostrum-button:focus-visible) { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+/* a menu from menu.js: rows of words on the focus of the table, with no ground of its own */
+:where(.rostrum-menu) { position: fixed; z-index: 96; display: grid; min-width: 190px; padding: 8px 0 6px; color: var(--rostrum-ink); font: 400 .8125rem/1.3 var(--rostrum-font); }
+:where(.rostrum-menu-head) { padding: 0 12px 8px; font: 400 .6875rem/1.4 var(--rostrum-mono); text-transform: uppercase; color: var(--rostrum-mut); }
+:where(.rostrum-menu button) { all: unset; box-sizing: border-box; height: 30px; padding: 0 12px; line-height: 30px; cursor: pointer; white-space: nowrap; color: var(--rostrum-menu-mark, var(--rostrum-ink)); }
+:where(.rostrum-menu button:is(:hover, :focus-visible)) { text-shadow: var(--rostrum-label-glow), 0 0 12px color-mix(in oklch, var(--rostrum-menu-mark, var(--rostrum-glow)) 90%, transparent); }
+/* the menu button of a picture and the stamp of what was done to it */
+:where(.rostrum-picture-more) { position: absolute; right: 34px; top: 5px; opacity: 0; transition: opacity .14s ease-out; }
+:where(.rostrum-picture:hover .rostrum-picture-more, .rostrum-picture-more:is(:focus-visible, [aria-expanded="true"])) { opacity: 1; }
+:where(.rostrum-gallery-rows .rostrum-picture-more) { right: 42px; top: 50%; translate: 0 -50%; opacity: .6; }
+:where(.rostrum-picture-stamp) { position: absolute; left: 0; bottom: 27px; box-sizing: border-box; max-width: 100%; height: 18px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 .59375rem/18px var(--rostrum-mono); color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); }
+:where(.rostrum-gallery-rows .rostrum-picture-stamp) { position: static; height: auto; max-width: none; padding: 0; order: 5; background: none; color: var(--rostrum-mut); font-size: .6875rem; }
+/* under the pointer the shares of a picture are drawn over its lower part, as rows or as columns (data-mode="columns") */
+:where(.rostrum-picture-bars) { position: absolute; left: 0; right: 0; bottom: 27px; display: grid; gap: 2px; padding: 12px 5px 5px; box-sizing: border-box; pointer-events: none; background: linear-gradient(to top, color-mix(in oklch, var(--rostrum-deep) 88%, transparent) 60%, transparent); animation: rostrum-bar-say .16s ease-out both; }
+:where(.rostrum-picture-bars span) { position: relative; display: flex; justify-content: space-between; gap: 6px; height: 12px; font: 400 .59375rem/12px var(--rostrum-mono); color: var(--rostrum-ink); text-shadow: 0 0 3px var(--rostrum-deep), 0 0 6px var(--rostrum-deep); }
+:where(.rostrum-picture-bars i) { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--share) * 100%); min-width: 1px; background: var(--color); opacity: .55; transform-origin: left; animation: rostrum-bar-rise .32s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--n) * 35ms); }
+:where(.rostrum-picture-bars em) { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; padding-left: 3px; }
+:where(.rostrum-picture-bars b) { position: relative; font-weight: 500; }
+:where(.rostrum-picture-bars[data-mode="columns"]) { display: flex; align-items: stretch; gap: 3px; height: 46%; padding: 12px 4px 4px; }
+:where(.rostrum-picture-bars[data-mode="columns"] span) { flex: 1; min-width: 0; height: auto; flex-direction: column-reverse; justify-content: flex-start; align-items: center; gap: 1px; }
+:where(.rostrum-picture-bars[data-mode="columns"] i) { position: static; order: 1; width: 100%; height: calc(var(--share) * (100% - 26px)); transform-origin: bottom; animation-name: rostrum-bar-grow; }
+:where(.rostrum-picture-bars[data-mode="columns"] em) { order: 0; max-width: 100%; padding: 0; }
+:where(.rostrum-picture-bars[data-mode="columns"] b) { order: 2; }
+@keyframes rostrum-bar-rise { from { transform: scaleX(0); } }
+@keyframes rostrum-bar-grow { from { transform: scaleY(0); } }
+@keyframes rostrum-bar-say { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .rostrum-picture-bars, .rostrum-picture-bars i { animation: none; } }
+/* the stops from stops.js, a bar at the bottom of the frame shown while the pointer is in its band
+   a stop is pressable a little above its words, so the band is easy to reach */
+.rostrum-stops { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; height: var(--rostrum-stops-band, 84px); box-sizing: border-box; display: flex; align-items: flex-end; gap: 2px; padding: 0 150px 14px 34px; overflow-x: auto; scrollbar-width: none; background: linear-gradient(0deg, oklch(6% 0.01 240 / 0.94) 42%, transparent); opacity: 0; pointer-events: none; transition: opacity .09s ease-out; }
+.rostrum-stops.rostrum-near, .rostrum-stops:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+.rostrum-stops[hidden] { display: none; }
+.rostrum-stops button { all: unset; box-sizing: border-box; flex: none; padding: 12px 8px 5px; cursor: pointer; white-space: nowrap; color: var(--rostrum-mut); font: 300 .75rem/1.3 var(--rostrum-font); text-shadow: 0 0 7px oklch(5% 0.01 240); transition: color .2s, box-shadow .25s; }
+.rostrum-stops button:hover { color: var(--rostrum-ink); box-shadow: inset 0 -1px 0 var(--rostrum-hair-strong); }
+.rostrum-stops button.on { color: var(--rostrum-ink); box-shadow: inset 0 -1px 0 var(--rostrum-glow), 0 4px 8px -5px var(--rostrum-glow); text-shadow: var(--rostrum-label-glow); }
+.rostrum-stops button:focus-visible { outline: 1.5px solid var(--rostrum-ink); outline-offset: -2px; }
+.rostrum-stops-sep { flex: none; width: 1px; height: 14px; margin: 0 4px 6px; background: var(--rostrum-hair); }
+@media (hover: none) { .rostrum-stops { opacity: 1; pointer-events: auto; } }
+:root[data-rostrum-compact] .rostrum-stops { padding: 0 12px 10px; }
+/* the line of a speed check from diagnose.js runDiagnostic: it stands over the table while the check runs */
+:where(.rostrum-diag) { position: fixed; top: 8px; left: 50%; translate: -50% 0; z-index: 2000; max-width: min(960px, 92vw); padding: 6px 12px; box-sizing: border-box; color: var(--rostrum-ink); font: .8125rem/1.4 var(--rostrum-mono); background: var(--rostrum-deep); box-shadow: 0 0 0 1px var(--rostrum-hair-strong); }
+:where(.rostrum-diag a) { color: var(--rostrum-ink); text-decoration: underline; text-underline-offset: 3px; }
+:where(.rostrum-diag .rostrum-button) { padding: 0 8px; vertical-align: middle; }
+/* a ground from ground.js: a band at an edge of the frame, dark at the edge and clear towards the table, under the words that stand there */
+:where(.rostrum-ground) { --rostrum-ground-size: 84px; --rostrum-ground-strength: 94%; --rostrum-ground-reach: 42%; --rostrum-ground-color: oklch(6% 0.01 240);
+  position: fixed; left: 0; right: 0; bottom: 0; height: var(--rostrum-ground-size); pointer-events: none;
+  background: linear-gradient(to top, color-mix(in oklch, var(--rostrum-ground-color) var(--rostrum-ground-strength), transparent) var(--rostrum-ground-reach), transparent); }
+:where(.rostrum-ground[data-edge="top"]) { top: 0; bottom: auto;
+  background: linear-gradient(to bottom, color-mix(in oklch, var(--rostrum-ground-color) var(--rostrum-ground-strength), transparent) var(--rostrum-ground-reach), transparent); }

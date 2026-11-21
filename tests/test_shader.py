@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-SCENE = Path(__file__).resolve().parents[1] / "scene.js"
+SCENE = Path(__file__).resolve().parents[1] / "scene" / "scene.js"
 
 
 def _fragment() -> str:

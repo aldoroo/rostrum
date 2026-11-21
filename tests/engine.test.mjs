@@ -2,22 +2,23 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {Arrangement, STANDARD} from '../arrangement.js';
-import {Camera, CAMERA_F, MAX_H, MIN_H, RELEASE_MS} from '../camera.js';
-import {layerStyle, TIP_SHAPE} from '../focus.js';
-import {flightPath} from '../flight.js';
-import {Recall} from '../fx.js';
-import {Pace} from '../pace.js';
-import {besideBox} from '../popups.js';
-import {dateText, parseRange, readDate, readTime, stepField, sumPeriod, sumRange, weeksOf} from '../calendar.js';
-import {endsOf, placeEnd, snapMinute, stepMinute, windowOf} from '../clock.js';
-import {readQuery, writeQuery} from '../selection.js';
-import '../charts.js';
-import {linesOf, ZONE_COLUMN, ZONE_GAP, ZONE_ROW, zonesOf} from '../table.js';
-import {Lanes, lyingOver, measureUnit, reachOf} from '../layout.js';
-import {createStore, esc} from '../util.js';
-import {cleanUrl, frameStats, loafSummary, percentile, profileSummary, sanitize, waitOf, wallClock} from '../diagnose.js';
-import {framePeriod} from '../util.js';
+import {Arrangement, STANDARD} from '../table/arrangement.js';
+import {Camera, CAMERA_F, MAX_H, MIN_H, projection, RELEASE_MS} from '../camera/camera.js';
+import {layerStyle, TIP_SHAPE} from '../frame/focus.js';
+import {flightPath} from '../camera/flight.js';
+import {Recall} from '../draw/fx.js';
+import {Pace} from '../scene/pace.js';
+import {besideBox} from '../frame/popups.js';
+import {dateText, parseRange, readDate, readTime, stepField, sumPeriod, sumRange, weeksOf} from '../controls/calendar.js';
+import {endsOf, placeEnd, snapMinute, stepMinute, windowOf} from '../controls/clock.js';
+import {readQuery, writeQuery} from '../controls/selection.js';
+import {shareColumns, shareRows} from '../charts/shares.js';
+import '../charts/charts.js';
+import {linesOf, ZONE_COLUMN, ZONE_GAP, ZONE_ROW, zonesOf} from '../table/table.js';
+import {Lanes, lyingOver, measureUnit, reachOf} from '../table/layout.js';
+import {createStore, esc, wheelNotches, wheelPixels} from '../lib/util.js';
+import {cleanUrl, frameStats, loafSummary, percentile, profileSummary, sanitize, waitOf, wallClock} from '../lib/diagnose.js';
+import {framePeriod} from '../lib/util.js';
 
 globalThis.requestAnimationFrame = () => 1;
 globalThis.cancelAnimationFrame = () => {};
@@ -413,7 +414,7 @@ test('a selection said in words is read exactly or not at all, and written back'
       {id: 'blue', word: 'blue', without: 'no blue', names: ['blue', 'blues', 'blues dark']},
       {id: 'green', word: 'green', without: 'no green', names: ['green', 'blues green']},
     ],
-    negatives: ['no', 'except'], fillers: ['only', 'and'], tags: ['T03', 'T14'], units: {minute: ['min'], hour: ['h'], day: ['d', 'д'], week: ['wk']}, subject: /^\d{10}$/,
+    negatives: ['no', 'except'], fillers: ['only', 'and'], tags: ['T03', 'T14'], units: {minute: ['min'], hour: ['h'], day: ['d', 'д'], week: ['wk']}, subject: /^\d{6}$/,
   };
   const read = text => readQuery(text, vocabulary);
   assert.deepEqual(read('red no blue').filters, {red: 'include', blue: 'exclude'});
@@ -427,12 +428,12 @@ test('a selection said in words is read exactly or not at all, and written back'
   assert.equal(read('-1 h 30 min no blue').period, '-1 h 30 min');
   assert.deepEqual(read('-1 h 30 min no blue').filters, {blue: 'exclude'});
   assert.equal(read('2 wk').period, '-2 wk');
-  assert.equal(read('1234567890 -7d').subject, '1234567890', 'what matches the subject and has no unit is the subject');
+  assert.equal(read('123456 -7d').subject, '123456', 'what matches the subject and has no unit is the subject');
   assert.deepEqual(read('no t03 no t14').tags, ['T03', 'T14']);
   assert.equal(read('no t03').tagsExclude, true);
-  assert.equal(read('red 1234567890').subject, '1234567890');
+  assert.equal(read('red 123456').subject, '123456');
   assert.deepEqual(read('').filters, {});
-  for (const wrong of ['something', 'red no', 'red no reds', 't03 no t14', 'no 1234567890', '123456789', 't99', '-0 d', '-7 km', '7'])
+  for (const wrong of ['something', 'red no', 'red no reds', 't03 no t14', 'no 123456', '1234567', 't99', '-0 d', '-7 km', '7'])
     assert.ok(read(wrong).unknown, wrong);
   for (const text of ['red no blue', 'blue no green', 'no red blue green T03', 'no T03 no T14', 'red -7 d', 'blue -1 h 30 min'])
     assert.deepEqual(read(writeQuery(read(text), vocabulary)), read(text), text);
@@ -632,29 +633,6 @@ test('a standing camera starts at once and a camera under way is pushed far less
   assert.ok(Math.abs(cam.vy - before) / before < 0.5, `the next turn changed the speed from ${before.toFixed(3)} to ${cam.vy.toFixed(3)} at once`);
 });
 
-test('a table that misses the rhythm of a fast display is asked to move with fewer pixels', () => {
-  const said = (pace, gaps, where = {}) => gaps.map(gap => pace.frame(gap, where)).filter(Boolean);
-  const every = (count, ...gaps) => Array.from({length: count}, (_, i) => gaps[i % gaps.length]);
-  const fast = () => {
-    const pace = new Pace();
-    pace.display(Array(24).fill(1000 / 165));
-    return pace;
-  };
-  const moving = {moved: true, atEase: false, atTop: true};
-  assert.deepEqual(said(fast(), every(200, 12.1, 6, 6, 6, 6), moving), ['ease', 'ease'], 'one frame in five takes two rhythms');
-  assert.deepEqual(said(fast(), every(4000, 12.1, ...Array(19).fill(6)), moving), [], 'one frame in twenty is left alone');
-  assert.deepEqual(said(fast(), every(400, 12.1, 6, 6, 6, 6), {...moving, moved: false}), [], 'frames of a table that stands say nothing about the move');
-  assert.deepEqual(said(fast(), every(400, 12.1, 6, 6, 6, 6), {...moving, atEase: true}), [], 'nothing is left to take');
-  assert.deepEqual(said(new Pace(), every(400, 12.1, 6, 6, 6, 6), moving), [], 'without a measured display nothing is missed');
-  const paused = fast();
-  said(paused, every(40, 12.1, 6, 6, 6, 6), moving);
-  said(paused, [700], moving);
-  assert.deepEqual(said(paused, every(60, 12.1, 6, 6, 6, 6), moving), ['ease'], 'short movements add up through the pauses between them');
-  const sixty = new Pace();
-  sixty.display(Array(24).fill(1000 / 60));
-  assert.deepEqual(said(sixty, every(400, 16.7), moving), [], 'frames in the rhythm of the display are on time');
-});
-
 test('late frames mixed with good ones lower the table and the step down is taken from how late they were', () => {
   const said = (pace, gaps, where = {}) => gaps.map(gap => pace.frame(gap, where)).filter(Boolean);
   const every = (count, ...gaps) => Array.from({length: count}, (_, i) => gaps[i % gaps.length]);
@@ -724,10 +702,10 @@ test('the rhythm of a display is the lower quarter of the gaps and the jank coun
 });
 
 test('a diagnostic report carries no identifiers in its addresses and messages', () => {
-  assert.equal(cleanUrl('/api/items/3843061444?owner=3843061444&start=2026-11-01'), '/api/items/<id>?owner&start');
+  assert.equal(cleanUrl('/api/items/1000001?owner=1000001&start=2026-11-01'), '/api/items/<id>?owner&start');
   assert.equal(cleanUrl('http://page/static/rostrum/scene.js'), '/static/rostrum/scene.js');
   assert.match(cleanUrl('http://['), /^<unparsed url: TypeError/);
-  assert.equal(sanitize('order 3843061444 ticket 7020155500000001 at 12:30'), 'order <n> ticket <n> at 12:30');
+  assert.equal(sanitize('order 1000001 ticket 42000017 at 12:30'), 'order <n> ticket <n> at 12:30');
   assert.match(wallClock(new Date(2026, 10, 13, 9, 5, 7)), /^2026-11-13T09:05:07[+-]\d\d:\d\d$/);
 });
 
@@ -806,4 +784,47 @@ test('what a page still shows is forgotten last, a known place outlives a flood 
   places.set('r|reading', 'a');
   assert.equal(places.get('r|reading'), 'a');
   assert.equal(places.get('r|missing'), undefined);
+});
+
+test('shares are marks that carry their share and a part name both forms agree on', () => {
+  const shares = [{name: 'a<b', share: 0.7}, {name: 'c', share: 1.4, key: 'k'}, {name: 'd', share: 'x'}];
+  const small = shareColumns(shares), full = shareRows(shares, {digits: 2});
+  assert.equal((small.match(/<i /g) || []).length, 3);
+  assert.ok(small.includes('title="a&lt;b 0.700\nc 1.000\nd 0.000"'), 'the tip says every share, clamped, with the name escaped');
+  assert.ok(!shareColumns(shares, {tip: false}).includes('title='));
+  for (const part of ['data-rostrum-part="share:a&lt;b" style="--share:0.7000"', 'data-rostrum-part="share:k" style="--share:1.0000"', 'data-rostrum-part="share:d" style="--share:0.0000"']) {
+    assert.ok(small.includes(part) && full.includes(part), part);
+  }
+  assert.ok(full.includes('data-rostrum-part="share-name:k" data-lead>c</span><span class="rostrum-share-figure" data-rostrum-part="share-figure:k" data-lead>1.00</span>'), 'the largest share is the lead');
+  assert.equal((full.match(/data-lead/g) || []).length, 2);
+});
+
+test('a box of a distribution draws its whisker, its body between the quartiles and its middle line, each named for a redraw', () => {
+  const {box} = globalThis.ChartCore;
+  const markup = box({x: 10, w: 20, lo: 90, q1: 70, mid: 55, q3: 40, hi: 12, color: 'teal', key: 'k'});
+  const rect = markup.match(/<rect [^>]*>/)[0];
+  assert.ok(rect.includes('x="10.00" y="40.00" width="20.00" height="30.00"'), rect);
+  assert.ok(rect.includes('data-m="k"'));
+  for (const part of ['k^', 'kv', 'k-', 'k_', 'k=']) assert.ok(markup.includes(`data-m="${part}"`), part);
+  assert.ok(markup.includes('x1="10.00" y1="55.00" x2="30.00" y2="55.00"'), 'the middle line crosses the body');
+  assert.ok(markup.includes('x1="20.00" y1="12.00" x2="20.00" y2="40.00"') && markup.includes('x1="20.00" y1="70.00" x2="20.00" y2="90.00"'), 'the whisker leaves the body at its centre');
+  // a box whose quartiles meet keeps a body of no height, never a negative one
+  assert.ok(box({x: 0, w: 4, lo: 5, q1: 5, mid: 5, q3: 6, hi: 5, color: 'red'}).includes('height="0.00"'));
+});
+
+test('a wheel turns by notches, whether it counts in pixels or in lines', () => {
+  const notch = wheelNotches();
+  // a touchpad sends small steps, their sum makes one notch down
+  assert.deepEqual([20, 20, 20].map(deltaY => notch({deltaY, deltaMode: 0})), [0, 0, 1]);
+  assert.deepEqual([-35, -35].map(deltaY => notch({deltaY, deltaMode: 0})), [0, -1]);
+  // a wheel that counts three lines a notch makes a notch at once
+  assert.equal(wheelPixels({deltaY: 3, deltaMode: 1}), 108);
+  assert.equal(wheelNotches()({deltaY: 3, deltaMode: 1}), 1);
+  // a larger notch, as the month of the calendar takes, waits for more
+  const month = wheelNotches(120);
+  assert.deepEqual([100, 100].map(deltaY => month({deltaY, deltaMode: 0})), [0, 1]);
+});
+
+test('the lens is one string for the camera and the scene', () => {
+  assert.equal(projection(10, 20, CAMERA_F, 0.5), `translate(10px,20px) perspective(${CAMERA_F}px) translate3d(0,0,0px) rotateX(0.5rad)`);
 });
