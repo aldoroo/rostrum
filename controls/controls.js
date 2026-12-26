@@ -157,7 +157,7 @@ export function dressScrubber(input) {
     const low = Number(input.min || 0), high = Number(input.max || 100), now = Number(input.value), span = high - low, digits = sliderDigits(input, span);
     strip.style.setProperty('--at', String(span > 0 ? clamp((now - low) / span, 0, 1) : 0));
     value.textContent = Number.isFinite(now) ? now.toFixed(digits) : '';
-    // the field is as wide as the longest number of the slider, a score with six digits fits as a percent does
+    // the field is as wide as the longest number of the slider
     if (field) strip.style.setProperty('--rostrum-field-chars', String(Math.max(3, low.toFixed(digits).length, high.toFixed(digits).length)));
     if (field) {
       field.disabled = input.disabled;

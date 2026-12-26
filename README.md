@@ -49,7 +49,7 @@ Rostrum restyles your native inputs and leaves them in the DOM, so their values,
 
 - Buttons in three looks: `key` for the main action (lit glass), `marks` for secondary actions (corner brackets that close into a frame on hover) and `line` for quiet text actions (a word with a short hairline before it that rises and lights on hover; a latched one also casts light under the word). Each has a danger tone, a small size, a latched state (`aria-pressed`) and a busy state (`aria-busy`), whose light takes `--rostrum-busy-period` (2.2s by default) to cross the button.
 - Toggle switches in nine looks: a sliding `track`, an indicator `lamp`, a `check` box, a five-bar `bars` cell, a cursor on a `rail`, a `dial` with a needle, an ON/OFF `readout`, a `beacon` in a sight and a `core` of light between brackets.
-- Range inputs become sliders. The default look, `lens`, is a ruler with a lens that rides on the value and spreads the marks and numbers under it, so you can read the values next to it. `shape` lays the slider over the distribution of the data it filters: give it counts of equal bins in `data-rostrum-shape`, and it lights and counts what the cut keeps (above it, or below with `data-rostrum-keep="below"`) and previews another cut under the pointer. Its bars grow as the square root of the count, or as its logarithm with `data-rostrum-log`, for data such as model scores whose tail is thousands of times thinner than the peak. Give one bin for every step of the slider and the count is exact at every place it stops; bins finer than the pixels are joined into bars for drawing. `scale` is a plain ruler with the value right over its needle; `data-rostrum-numbers` writes the numbers of the scale under it and `data-rostrum-ticks` sets how many marks stand between the ends. `lens`, `shape` and `scale` with `data-rostrum-input` get a field where you type the number, as wide as the longest number of the slider. `meter` and `strip` are simpler looks. A dual-handle range takes the same looks; its lens sits on the handle you are moving or pointing at, and its shape counts what lies between the handles.
+- Range inputs become sliders. The default look, `lens`, is a ruler with a lens that rides on the value and spreads the marks and numbers under it, so you can read the values next to it. `shape` lays the slider over the distribution of the data it filters: give it counts of equal bins in `data-rostrum-shape`, and it lights and counts what the cut keeps (above it, or below with `data-rostrum-keep="below"`) and previews another cut under the pointer. Its bars grow as the square root of the count, or as its logarithm with `data-rostrum-log`, for histograms where the smallest bars are thousands of times shorter than the tallest. Give one bin for every step of the slider and the count is exact at every place it stops; bins finer than the pixels are joined into bars for drawing. `scale` is a plain ruler with the value right over its needle; `data-rostrum-numbers` writes the numbers of the scale under it and `data-rostrum-ticks` sets how many marks stand between the ends. `lens`, `shape` and `scale` with `data-rostrum-input` get a field where you type the number, as wide as the longest number of the slider. `meter` and `strip` are simpler looks. A dual-handle range takes the same looks; its lens sits on the handle you are moving or pointing at, and its shape counts what lies between the handles.
 - Dropdowns with built-in search for long lists. Multi-selects get Select all, Clear and Invert, and with `data-rostrum-join` a switch that says whether any picked choice is enough or every one must hold. Lists open out of their button and fold back into it when they close. While a list is open, the wheel over it scrolls only its rows: the page behind stays put, even when the rows have reached their end or the pointer rests on the search field.
 - A segmented control with a sliding indicator, as an underline, a glass plate or corner marks. It can remember the last choice.
 - A dropdown menu for buttons, as plain rows, in brackets or on a hairline. While it is open, its button stays lit and glows on the side the menu opened from. Bracketed lists open their frame first and then their rows, the way they close in reverse; lists on a hairline grow the hairline out of their button. A list that is still folding when another opens folds twice as fast under it.
@@ -175,6 +175,41 @@ const rostrum = createRostrum({
 
 Include `rostrum.css` on the page. Styling the title and the tab bar is up to you.
 
+### Choosing controls for a new view
+
+Start with the [showcase](demo/showcase.html) and its [event handlers](demo/showcase.js). Match both the markup and the initialization. The [module list](#optional-modules) links each task to the control that handles it.
+
+| Where the control lives | What to use |
+|---|---|
+| An object on the table | Rostrum discovers range inputs, switches, marked selects and scrollable descendants as the object changes. Mark lists that fill later with `data-rostrum-scroll="fill"`. |
+| A toolbar or a custom dialog | Use `rostrum-button` on buttons and `rostrum-dialog` on the dialog. Mark the inner scrolling box and call `dressControls` on the container after mounting it. |
+| A list that opens from a control | Use a select, `Lookup` for suggestions or `openMenu` for actions. Use `dressSegments` for a short row of choices. |
+
+For example, here is a list in a modal. The dialog holds the title still while the list scrolls. Its drawn bars are siblings of the list, so replace the children of the list when filtering.
+
+```html
+<dialog id="items" class="rostrum-dialog" aria-labelledby="items-title" data-rostrum-hands-off>
+  <h2 id="items-title" class="rostrum-dialog-head">Items</h2>
+  <div class="rostrum-dialog-text" data-rostrum-scroll="fill"></div>
+  <form method="dialog" class="rostrum-dialog-acts">
+    <button class="rostrum-button" data-rostrum-look="marks">Close</button>
+  </form>
+</dialog>
+```
+
+```js
+import {dressControls} from './rostrum/controls/controls.js';
+
+function showItems(rows) {
+  const dialog = document.getElementById('items');
+  dialog.querySelector('.rostrum-dialog-text').replaceChildren(...rows);
+  dialog.showModal();
+  dressControls(dialog, {scrollers: false});
+}
+```
+
+`scrollers: false` skips the automatic search inside table objects. Explicitly marked boxes still get their bars. For a single box you can call `dressScroll(box)` from `controls/scrollbars.js` directly. Avoid applying a drawn look with CSS alone, as it makes the native thumb transparent. Check a long list, a single result and a reopened dialog. Wheel and keyboard input should move the list while the camera stays still.
+
 ### API
 
 | Method | Description |
@@ -248,7 +283,7 @@ Only `frame`, `plane` and `tabs` are required. See `RostrumOptions` in `index.js
 | `data-rostrum-span` | Leave the value empty on a wrapper for a pair of range inputs. A number on a table object sets its column span |
 | `data-rostrum-shape` | For the `shape` look: counts of equal bins from `min` to `max`, separated by spaces or commas |
 | `data-rostrum-log` | For the `shape` look: bars grow as the logarithm of the count instead of its square root |
-| `data-rostrum-kept` | For the `shape` look on one slider: the exact count the cut keeps, when the page set a value that lies between two steps (a cut found from a budget, say). It is shown once the slider has come to that value; any new value of the slider drops it, so set it after the value |
+| `data-rostrum-kept` | For the `shape` look on one slider: the exact count the cut keeps, when the page set a value that lies between two steps. It is shown once the slider has come to that value; any new value of the slider drops it, so set it after the value |
 | `data-rostrum-keep="below"` | For a `shape` slider: count what lies below the cut instead of above |
 | `data-rostrum-input` | On a `lens`, `shape` or `scale` slider: a field for typing the number |
 | `data-rostrum-numbers` | On a `scale` slider: the numbers of the scale under it |
@@ -282,7 +317,7 @@ None of these are loaded by default. Import the ones you need. Each module docum
 | Autocomplete field | `controls/lookup.js` | `new Lookup(input, options)`. Set `exact: true` to require `length` characters when choosing a value. The field can still be cleared |
 | Text filter bar | `controls/selection.js` | `new SelectionLine(host, options)` |
 | Restyled inputs | `controls/controls.js` | `dressControls(root)`, `dressSelect(select)`, `dressSegments(host)` |
-| Dropdown menu | `controls/menu.js` | `openMenu(anchor, {items, choose, look})` or `dressMenu(button, give)`, look is `words`, `brackets` or `rule` |
+| Dropdown menu | `controls/menu.js` | `openMenu(anchor, {items, choose, look})` or `dressMenu(button, give)`, look is `words`, `brackets` or `rule` (a vertical hairline) |
 | Question and message dialogs | `controls/dialog.js` | `askDialog({title, text, yes, no, tone})` opens a modal question in the middle of the frame and resolves to `true` or `false`. `tellDialog({title, text, close, tone})` shows a message and resolves when it is closed. Use them instead of `confirm()` and `alert()`. The class `rostrum-dialog` gives your own `<dialog>` the same look |
 | Date range picker | `controls/calendar.js` | `new PeriodPicker(host, options)` |
 | Chart helpers | `charts/charts.js` | `ChartCore.frame`, `ChartCore.column`, `ChartCore.box`, `ChartCore.swap`, `ChartCore.paintSight(c, x, y, r, {color, ring})` draws a sight over a canvas mark, `ChartCore.sightMarkup({size, color})` is the same sight as SVG for a legend |

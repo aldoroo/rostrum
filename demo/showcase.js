@@ -107,7 +107,7 @@ dressSelect($('selBulk'), {
 /* ---------- dropdown menus ---------- */
 const chose = id => { $('menuSaid').textContent = `chosen: ${id}`; };
 dressMenu($('menuNotch'), () => ({head: 'Actions', items: [{id: 'rename', label: 'Rename'}, {id: 'duplicate', label: 'Duplicate'}, {id: 'move', label: 'Move to another folder'}], choose: chose}));
-dressMenu($('menuPlate'), () => ({head: 'Set status', items: [{id: 'approve', label: 'Approve', mark: STATUS.ok}, {id: 'hold', label: 'Hold', mark: STATUS.warn}, {id: 'reject', label: 'Reject', mark: STATUS.down}], choose: chose}));
+dressMenu($('menuPlate'), () => ({head: 'Playback', items: [{id: 'play', label: 'Play', mark: STATUS.ok}, {id: 'pause', label: 'Pause', mark: STATUS.warn}, {id: 'stop', label: 'Stop', mark: STATUS.down}], choose: chose}));
 dressMenu($('menuBrackets'), () => ({look: 'brackets', head: 'Export', items: [{id: 'csv', label: 'CSV, one row per record'}, {id: 'json', label: 'JSON'}, {id: 'png', label: 'Picture of the chart, PNG'}], choose: chose}));
 dressMenu($('menuText'), () => ({look: 'rule', items: [{id: 'first', label: 'First choice'}, {id: 'second', label: 'Second choice'}, {id: 'third', label: 'Third choice'}], choose: chose}));
 
@@ -294,7 +294,7 @@ const gallery = new Gallery($('gallery'), {
   menu: {label: 'Label', look: 'plate', items: LABELS.map(kind => ({id: kind.label, label: kind.label, mark: kind.mark})), choose: (id, keys) => {
     $('gallerySaid').textContent = `menu: ${id} for ${keys.length} picture${keys.length === 1 ? '' : 's'}`;
   }},
-  pickBar: {actions: [{id: 'approve', label: 'Approve', mark: STATUS.ok}, {id: 'remove', label: 'Remove', mark: STATUS.down}], choose: (id, keys) => {
+  pickBar: {actions: [{id: 'favorite', label: 'Favorite', mark: STATUS.ok}, {id: 'remove', label: 'Remove', mark: STATUS.down}], choose: (id, keys) => {
     $('gallerySaid').textContent = `bulk action: ${id} for ${keys.length} picture${keys.length === 1 ? '' : 's'}`;
   }},
   report,

@@ -495,7 +495,7 @@ export class SliderFace {
     }
     for (const v of this.shown) cut(plain(v), true);
     const middle = this.shown.length > 1 ? (plain(a) + plain(b)) / 2 : plain(this.shown[0]);
-    // a page that set a cut between two steps (a budget, a count of operations) says in data-rostrum-kept what that cut keeps,
+    // a page that set a cut between two steps says in data-rostrum-kept what that cut keeps,
     // the bins would count the step the slider stands on; it is taken once the face has come to the value, controls.js drops it on any new value
     const vouched = this.source.dataset.rostrumKept, settled = this.shown.every((v, i) => v === values[i]);
     const sure = this.inputs.length === 1 && vouched !== undefined && vouched !== '' && settled && Number.isFinite(Number(vouched)) ? Number(vouched) : null;

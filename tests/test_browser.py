@@ -207,21 +207,21 @@ def test_changing_one_part_of_a_reading_settles_its_other_digits(chromium, demo_
     page = _api_page(chromium, demo_url)
     actual = page.evaluate("""async()=>{
       const {Digits}=await import('../draw/digits.js'), d=new Digits(), el=document.createElement('div');
-      el.innerHTML='<span>123456</span><small>UAH</small>';
+      el.innerHTML='<span>123456</span><small>kHz</small>';
       el.setAttribute('aria-busy','false');
       const random=Math.random;
       try {
         Math.random=()=>0.7;
         d.run(el,0,5000);
         const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
-        for(let i=0;i<10&&el.textContent==='123456UAH';i++) await frame();
+        for(let i=0;i<10&&el.textContent==='123456kHz';i++) await frame();
         const during=el.textContent;
-        el.lastChild.firstChild.data='EUR';
+        el.lastChild.firstChild.data='MHz';
         await frame();
         return [during,el.textContent,d.running.size,el.getAttribute('aria-busy')];
       } finally { Math.random=random; d.stop(); }
     }""")
-    assert actual == ["777777UAH", "123456EUR", 0, "false"]
+    assert actual == ["777777kHz", "123456MHz", 0, "false"]
     assert page.errors == []
 
 
@@ -1741,7 +1741,7 @@ def test_a_drawn_scrollbar_lies_over_the_unseen_bar_of_the_browser_and_follows_t
 @pytest.mark.heavy
 def test_a_shape_takes_a_field_no_page_style_reaches_and_a_count_the_page_vouches_for(chromium, demo_url):
     page = _api_page(chromium, demo_url)
-    # the page styles every text input the way the console and the training page do
+    # the page styles every text input
     page.evaluate("""()=>{const style=document.createElement('style');
       style.textContent='html input:not([type=checkbox]):not([type=radio]):not([type=range]){border:0;border-bottom:1px solid red;background:none;height:40px;box-shadow:0 0 4px red}';
       document.head.append(style);
@@ -3422,11 +3422,11 @@ def test_a_long_select_of_one_has_a_search_that_finds_words_the_way_the_page_say
 def test_a_select_taller_than_the_window_scrolls_its_rows_by_the_wheel(chromium, demo_url):
     page = _api_page(chromium, demo_url)
     page.evaluate("""async()=>{const {dressSelect}=await import(new URL('../controls/controls.js',location.href).href);
-      document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="rules" multiple aria-label="Rules">'+
-        Array.from({length:80},(_,i)=>`<option value="r${i}" data-note="${1000-i}">rule ${i}</option>`).join('')+'</select></p>');
-      dressSelect(document.getElementById('rules'));rostrum.settleSoon();}""")
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="folders" multiple aria-label="Folders">'+
+        Array.from({length:80},(_,i)=>`<option value="r${i}" data-note="${1000-i}">folder ${i}</option>`).join('')+'</select></p>');
+      dressSelect(document.getElementById('folders'));rostrum.settleSoon();}""")
     page.wait_for_timeout(500)
-    page.click("#rules + .rostrum-select")
+    page.click("#folders + .rostrum-select")
     page.wait_for_selector(LIST, timeout=5000)
     page.wait_for_timeout(600)
     rows = ".rostrum-select-list:not([hidden]) .rostrum-select-rows"
@@ -3449,15 +3449,15 @@ def test_a_select_taller_than_the_window_scrolls_its_rows_by_the_wheel(chromium,
 def test_the_wheel_over_an_open_list_moves_nothing_but_its_rows(chromium, demo_url):
     page = _api_page(chromium, demo_url)
     page.evaluate("""async()=>{const {dressSelect}=await import(new URL('../controls/controls.js',location.href).href);
-      document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="rules" multiple aria-label="Rules">'+
-        Array.from({length:80},(_,i)=>`<option value="r${i}">rule ${i}</option>`).join('')+'</select> <select id="few" multiple aria-label="Few">'+
+      document.querySelector('#first').insertAdjacentHTML('beforeend','<p><select id="folders" multiple aria-label="Folders">'+
+        Array.from({length:80},(_,i)=>`<option value="r${i}">folder ${i}</option>`).join('')+'</select> <select id="few" multiple aria-label="Few">'+
         '<option value="a">alpha</option><option value="b">beta</option><option value="c">gamma</option></select></p>');
-      dressSelect(document.getElementById('rules'));dressSelect(document.getElementById('few'));rostrum.settleSoon();}""")
+      dressSelect(document.getElementById('folders'));dressSelect(document.getElementById('few'));rostrum.settleSoon();}""")
     page.wait_for_timeout(500)
     rows = ".rostrum-select-list:not([hidden]) .rostrum-select-rows"
     goal = "[rostrum.camera.goalX,rostrum.camera.goalY]"
     left = f"(()=>{{const b=document.querySelector('{rows}');return b.scrollHeight-b.clientHeight-b.scrollTop}})()"
-    page.click("#rules + .rostrum-select")
+    page.click("#folders + .rostrum-select")
     page.wait_for_selector(LIST, timeout=5000)
     page.wait_for_timeout(600)
     camera = page.evaluate(goal)
