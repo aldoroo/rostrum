@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" data-rostrum>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Visitor counts · Rostrum workspace</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../rostrum.css">
+<link rel="stylesheet" href="workspace.css">
+</head>
+<body>
+<main>
+  <header>
+    <nav id="tabs" aria-label="Tabs">
+      <button data-tab="overview">Overview</button>
+      <button data-tab="days">Daily log</button>
+    </nav>
+    <div id="tables">
+      <select id="table" data-rostrum-select="table" data-rostrum-look="large" aria-label="Table">
+        <option value="north">North hall</option>
+        <option value="south">South hall</option>
+      </select>
+    </div>
+  </header>
+  <div id="plane">
+    <section id="t-overview" aria-label="Overview">
+      <article id="filters">
+        <h2>Visits</h2>
+        <div class="row">
+          <div id="period"></div>
+          <select id="gate" data-rostrum-select data-rostrum-look="line" aria-label="Entrance">
+            <option value="all">All entrances</option>
+            <option value="front">Front door</option>
+            <option value="side">Side door</option>
+          </select>
+          <button id="reset" class="rostrum-button" data-rostrum-look="line">Reset</button>
+        </div>
+        <div id="error" role="alert" hidden></div>
+      </article>
+      <article id="summary">
+        <h2>Selected period</h2>
+        <div class="readings">
+          <div data-rostrum-reading><div data-label>Visits</div><div id="total" data-value></div></div>
+          <div data-rostrum-reading><div data-label>Days recorded</div><div id="count" data-value></div></div>
+          <div data-rostrum-reading><div data-label>Daily average</div><div id="average" data-value></div></div>
+        </div>
+      </article>
+      <article id="trend">
+        <h2>Visits per day</h2>
+        <div class="chart"><div id="plot"></div></div>
+      </article>
+      <article id="ranking">
+        <div class="row">
+          <h2>Top days</h2>
+          <div id="order" data-rostrum-look="plate">
+            <button data-value="high">Busiest</button><button data-value="low">Quietest</button>
+          </div>
+        </div>
+        <table aria-label="Top five days"><thead><tr><th>Date</th><th>Visits</th></tr></thead><tbody id="top"></tbody></table>
+        <button id="openLog" class="rostrum-button" data-rostrum-look="key">Open daily log</button>
+      </article>
+    </section>
+    <section id="t-days" aria-label="Daily log">
+      <article id="log">
+        <div class="row">
+          <h2>Daily log</h2>
+          <button id="jump" class="rostrum-button" data-rostrum-look="line">Jump to</button>
+          <button id="edit" class="rostrum-button" data-rostrum-look="marks">Edit filters</button>
+        </div>
+        <p id="scope"></p>
+        <div class="scroll" data-rostrum-scroll="fill" tabindex="0" role="region" aria-label="Visits by date">
+          <table><thead><tr><th>Date</th><th>Visits</th></tr></thead><tbody id="days"></tbody></table>
+        </div>
+      </article>
+    </section>
+  </div>
+  <nav id="stops" aria-label="On this tab"></nav>
+</main>
+<script src="../charts/charts.js"></script>
+<script type="module" src="workspace.js"></script>
+</body>
+</html>

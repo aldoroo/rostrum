@@ -1,0 +1,28 @@
+:root[data-rostrum] { font: 300 15px/1.5 var(--rostrum-font); }
+header { position: fixed; top: 18px; left: 44px; right: 56px; z-index: 6; display: flex; justify-content: space-between; align-items: flex-start; }
+#tabs { position: relative; display: flex; min-width: 0; gap: 6px 24px; box-shadow: inset 0 -1px var(--rostrum-hair-strong); }
+#tabs button { flex: none; border: 0; background: none; padding: 6px 0 12px; font: inherit; color: var(--rostrum-mut); cursor: pointer; }
+#tabs button:is(:hover, .active) { color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+#tables { flex: none; }
+#rostrumTabMap { --rostrum-map-top: 86px; }
+article { padding: 20px 24px 24px; color: var(--rostrum-ink); }
+h2 { margin: 0 0 14px; font: 300 .96rem/1.3 var(--rostrum-font); text-transform: uppercase; letter-spacing: .15em; text-shadow: var(--rostrum-label-glow); }
+.row { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; }
+.row h2 { margin: 0 auto 0 0; }
+#reset { margin-left: auto; }
+#error { color: var(--rostrum-wrong); }
+.readings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+[data-rostrum-reading] { display: flex; flex-direction: column; justify-content: space-between; }
+[data-label], #scope { color: var(--rostrum-mut); font: 400 .8rem/1.5 var(--rostrum-mono); }
+[data-rostrum-reading] [data-value] { font-size: 2rem; font-variant-numeric: tabular-nums; }
+.chart { position: relative; }
+#plot { height: 212px; }
+#plot svg { display: block; width: 100%; height: 100%; }
+#plot text { font: 400 10px var(--rostrum-mono); fill: var(--rostrum-mut); }
+.chart .rostrum-tip { position: absolute; z-index: 2; white-space: nowrap; }
+.scroll { max-height: 55vh; overflow: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#ranking table { margin: 14px 0 18px; }
+th, td { padding: 6px 10px; text-align: left; font-weight: 300; border-bottom: 1px solid var(--rostrum-hair); }
+th { position: sticky; top: 0; background: var(--rostrum-body); color: var(--rostrum-mut); }
+th:last-child, td:last-child { text-align: right; }

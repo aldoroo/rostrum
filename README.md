@@ -4,6 +4,8 @@ Rostrum turns a web page into a pannable, zoomable workspace. Each block of the 
 
 It's plain JavaScript with no dependencies and no build step. The page is still regular HTML, so text selection, forms and screen readers work as usual.
 
+**Building an app?** Start with the [standard workspace](#standard-workspace). It connects the top tab rail, table switcher, calendar filters, chart, scrollable log and bottom jump bar in one [working example](demo/workspace.html).
+
 **Live demo:** [aldoroo.github.io/rostrum](https://aldoroo.github.io/rostrum/) (the site itself is built with Rostrum)
 
 ![The demo page with its objects on the table](demo/rostrum.png)
@@ -100,6 +102,105 @@ python -m http.server 8090
 
 Then open `http://localhost:8090/demo/`. For a tour of every part in all its variants and states, each labelled with its name in the code, open `http://localhost:8090/demo/showcase.html`.
 
+## Standard workspace
+
+Use the [workspace template](demo/workspace.html) for a new desktop app. Run the server above and open [the local workspace](http://localhost:8090/demo/workspace.html). Copy [the HTML](demo/workspace.html), [page styles](demo/workspace.css) and [initialization](demo/workspace.js) together. Keep the relative paths to Rostrum or adjust the imports and both script URLs. The example runs on generated visitor counts and needs no backend.
+
+Try it first. On **Overview**, click the graph between the dates and choose **Last 7 days**. Pick **Side door**. Move the pointer to the bottom edge and choose **Top days**. Open **Daily log**, then switch halls at the upper right. Switch back to return to the log. **Edit filters** takes you back to the calendar.
+
+### Where things go
+
+These are the conventions of the template. The host page supplies the header, navigation choices, filters and data. Rostrum handles the camera, objects, control rendering and saved layouts.
+
+| Position | Purpose | How to wire it |
+| --- | --- | --- |
+| Top left | Move between tabs | Put a `button[data-tab]` in the header rail for each app tab and a matching `section#t-NAME` on the plane. Pass the elements as `rail` and `head`. The rail wraps around the other header controls. Resize the top gradient from `rostrum:rail` and `event.detail.rise`. |
+| Top right | Change tables | Show the current table on a large select. Call `dressSelect` explicitly here because the header is outside the objects. On change call `desk.openTable(id)`. Omit the selector on a single table. |
+| First object on a tab | Filter or run commands | Keep the period picker, value filters and reset action together. Use `dock` for the object and `dockTop` for the space under the header. Scrolling brings it to that edge. |
+| On the plane | Read, compare and rearrange | Give each object a stable id or `data-rostrum-name` and a short heading. Keep manually placed objects where the visitor left them, including overlaps. Use the object menu to pin, resize or send an object to the workbench. |
+| Bottom edge | Jump between objects on the current tab | Use `Stops` with titles and actual target elements. The template shows this bar on tabs with at least four objects. The threshold is a page choice. |
+
+For a multi-table app, define `tables[id]` with `tabs`, `start` and `place`. List the workbench id in each applicable tab set and pass `workbench: 'bench'`. Rostrum creates that section and its rail button. The rail hides tabs unavailable on the active table. The HTML-only entry point also supports a [top rail and stops](#quick-start-with-html-only).
+
+```html
+<div id="tables">
+  <select id="table" data-rostrum-select="table" data-rostrum-look="large" aria-label="Table">
+    <option value="north">North hall</option>
+    <option value="south">South hall</option>
+  </select>
+</div>
+```
+
+```js
+import {dressSelect} from '../controls/controls.js';
+
+const table = document.getElementById('table');
+dressSelect(table);
+table.addEventListener('change', () => desk.openTable(table.value));
+frame.addEventListener('rostrum:table', () => {
+  table.value = desk.table;
+  refresh();
+});
+```
+
+Use a unique `storage` prefix per app. Rostrum appends the table id unless the table has its own `storage`. Each table keeps its layout in browser storage. Switching back restores its tab and camera during the session. Pass a second argument to `openTable` only to request a particular tab. The example deliberately shares the date and entrance filters. Keep a separate state per table when those choices differ.
+
+Register persistent page listeners on the frame with `addEventListener`. Switching tables tears down the current table, including handlers registered through `desk.listen`. Stop old subscriptions and check the table id before applying late responses.
+
+### Jumping within a tab
+
+```js
+import {Stops} from '../frame/stops.js';
+
+const stops = new Stops(document.getElementById('stops'), {rostrum: desk, home: 'Top of tab'});
+function updateStops() {
+  const section = document.getElementById('t-' + desk.tab);
+  const items = [...section.querySelectorAll(':scope > article')].filter(el => el.offsetHeight);
+  stops.show(items.length < 4 ? [] : items.map(el => ({
+    title: el.querySelector('h2').textContent, targets: [el],
+  })));
+}
+frame.addEventListener('rostrum:tab', updateStops);
+frame.addEventListener('rostrum:table', updateStops);
+frame.addEventListener('rostrum:arranged', updateStops);
+updateStops();
+```
+
+On a desktop the bar stays hidden until the pointer enters the bottom **84 px** or a button receives keyboard focus. Moving away hides it. It stays visible on devices without hover. Set `band: 0` for an always-visible bar. Use `stops.toggle(on)` for a settings switch. The up arrow goes to the top of the tab.
+
+Keep the bar outside the moving plane. Rebuild the list after showing, adding or removing cards. Group related objects in one `targets` array and set `lands` to the element that should come into view. Skip nested content and objects without a destination. Call `stops.destroy()` when removing the page.
+
+### Filtering with a calendar
+
+Mount one `PeriodPicker` in an empty host on the filter object. The line between the two editable dates opens the calendar. The [workspace code](demo/workspace.js) includes the words, presets, summaries and data binding for whole days. The [showcase](demo/showcase.js) also shows the time-of-day sliders and hourly data.
+
+1. Choose `dates: true` for whole days. For time of day, omit it and provide `loadHours(day)` and `failed(error)`. Keep pointer and wheel gestures inside the picker with the `handIgnore` and `wheelIgnore` selectors in the template.
+2. Use wall-clock **seconds** throughout. The interval is `[from, to)`. For three whole days starting May 1, use midnight May 1 through midnight May 4. The last displayed day is May 3. Use the same calendar convention for `now()`, buckets, labels and queries.
+3. Return `{buckets: [{t, values: {visits: 42}}]}` from `load()`, in ascending order, one bucket per recorded day. Set `bar: 'visits'` for the graph between the fields. Optional `marks` identify additional series by name and colour. Use the `exact` flag in `summary(totals, exact)` to label estimates.
+4. Initialize with `picker.show(from, to)` and load the calendar with `await picker.refresh()`. Refresh the buckets when their table or filters change. Report rejected loads with their cause. Use `show(null, null)` to display the whole history.
+5. In `pick({from, to})`, update the page state and render every affected view. Programmatic `show` updates the fields without calling `pick`. Presets and reset actions must also update the state and results. The example uses the same rows for the readings, chart, ranking and daily log.
+
+### Choosing buttons and dropdowns
+
+| Intent | Rostrum control | Example |
+| --- | --- | --- |
+| Main action, secondary action, quiet link-like action | `class="rostrum-button"` with `data-rostrum-look="key"`, `marks` or `line` | Open daily log, Edit filters, Reset |
+| Compact icon action | `notch` or `plate` on a Rostrum button | Give it an accessible name with `aria-label` |
+| Pick a persistent value | `<select data-rostrum-select>` with the default corners, `large` for a prominent choice or `line` for a filter | Table and entrance. Listen to the select's `change` event. Long lists include search. |
+| Pick several values | `<select multiple data-rostrum-select>` | Read `selectedOptions`. Add `data-rostrum-join="or"` or `"and"` if users can change how choices combine. Apply that logic in the page. |
+| Run one of several commands | `dressMenu(button, give)` or `openMenu(anchor, options)` | Jump to first or last day. Menu looks are `words`, `brackets` and `rule` (a hairline). |
+| Keep a few alternatives in view | `dressSegments` with `button[data-value]` children | Busiest or Quietest. Looks are `line`, `plate` and `marks`. |
+| Toggle a setting | `role="switch"` and `aria-checked` | Update the state in the page. Use `aria-pressed` for a latching action button. |
+
+Use `data-rostrum-size="small"` for dense rows, `data-rostrum-tone="danger"` for destructive actions and `aria-busy="true"` while a button is working. For richer filters see [Facet, Lookup and SelectionLine](#optional-modules). The [showcase markup](demo/showcase.html) and [handlers](demo/showcase.js) demonstrate the variants side by side.
+
+### Before shipping a view
+
+- Check the top rail at a width that wraps, switch tables twice and revisit a tab after moving an object. Test the bottom bar with the pointer and keyboard.
+- Check empty results, a single row and a long list. Mark the scrolling element with `data-rostrum-scroll="fill"` before it receives data. Keep scrollbars in place by replacing the rows inside it. Use [explicit initialization outside objects](#choosing-controls-for-a-new-view) for dialogs and toolbars.
+- Use `data-rostrum-reading` with `data-label` and `data-value` for live numbers. Load `charts/charts.js` before the page module. Size charts from their host, redraw on resize and use the same filtered rows for the tooltip and the table.
+- Call `desk.collect()` after adding or removing objects and `desk.settleSoon()` after size changes. For remote data, see [the API](#api) for `holdDrawing`, `ready`, `updating` and `isLive`. Check that input works during transitions and with reduced motion enabled.
+
 ## Quick start with HTML only
 
 Copy the engine into a `rostrum` folder next to your page and describe the layout with three custom elements.
@@ -115,7 +216,7 @@ Copy the engine into a `rostrum` folder next to your page and describe the layou
   <link rel="stylesheet" href="rostrum/elements.css">
 </head>
 <body>
-  <rostrum-table storage="my-site." workbench="bench" workbench-title="Workbench">
+  <rostrum-table storage="my-site." rail="top" stops workbench="bench" workbench-title="Workbench">
     <rostrum-tab name="work" title="Work">
       <rostrum-object name="about" cols="1"><h3>About</h3><p>Anything goes inside.</p></rostrum-object>
       <rostrum-object name="numbers" cols="1">
@@ -173,7 +274,7 @@ const rostrum = createRostrum({
 });
 ```
 
-Include `rostrum.css` on the page. Styling the title and the tab bar is up to you.
+Include `rostrum.css` on the page. For the header, bottom jump bar and filter object, use the [standard workspace](#standard-workspace) and its [page styles](demo/workspace.css).
 
 ### Choosing controls for a new view
 
@@ -236,7 +337,7 @@ The frame element fires `rostrum:tab` when the active tab changes, `rostrum:tabl
 
 ### Options
 
-Only `frame`, `plane` and `tabs` are required. See `RostrumOptions` in `index.js` for the full typed list. These are the most common ones.
+Pass `frame` and `plane` with either `tabs` for one table or `tables` for several. See `RostrumOptions` in `index.js` for the full typed list. These are the most common ones.
 
 | Option | Description |
 | --- | --- |

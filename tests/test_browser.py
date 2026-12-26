@@ -160,6 +160,58 @@ def chromium():
         browser.close()
 
 
+@pytest.mark.heavy
+def test_workspace_filters_jump_bar_and_table_memory(chromium, demo_url):
+    page = chromium.new_page(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.set_default_timeout(6000)
+    page.goto(demo_url.replace("index.html", "workspace.html"), timeout=20000)
+
+    def choose(host, label):
+        page.locator(f"{host} .rostrum-select").click()
+        page.locator(".rostrum-select-rows button:visible").filter(has_text=label).click()
+        assert label in page.locator(f"{host} .rostrum-select").inner_text()
+
+    page.wait_for_selector("#trend svg")
+    assert page.locator("#stops button").count() == 5
+    assert page.locator("#stops").evaluate("el => getComputedStyle(el).pointerEvents") == "none"
+    page.get_by_role("button", name="Calendar", exact=True).click()
+    page.get_by_role("button", name="Last 7 days").click()
+    choose("#filters", "Side door")
+    assert page.locator("#days tr").count() == 7
+    assert page.locator("#trend rect[data-m]:not([data-m$='~'])").count() == 7
+    assert "Side door" in page.locator("#scope").text_content()
+    north = page.locator("#days").text_content()
+    page.mouse.move(440, 895)
+    page.locator("#stops button").filter(has_text="Top days").click()
+    page.wait_for_function("document.getElementById('ranking').getBoundingClientRect().bottom < innerHeight")
+    page.mouse.move(440, 450)
+    page.wait_for_function("getComputedStyle(document.getElementById('stops')).pointerEvents === 'none'")
+    page.locator("#openLog").click()
+    page.wait_for_selector("#t-days.rostrum-open")
+    assert page.locator("#stops").is_hidden()
+    choose("#tables", "South hall")
+    page.wait_for_selector("#t-overview.rostrum-open")
+    assert page.locator("#days").text_content() != north
+    assert page.locator("#days tr").count() == 7
+    choose("#tables", "North hall")
+    page.wait_for_selector("#t-days.rostrum-open")
+    assert page.locator("#days").text_content() == north
+    page.locator("#edit").click()
+    page.wait_for_selector("#t-overview.rostrum-open")
+    page.locator("#reset").click()
+    assert page.locator("#days tr").count() == 30
+    assert page.locator("#gate").input_value() == "all"
+    page.locator("#tabs [data-tab=days]").click()
+    page.wait_for_selector("#t-days.rostrum-open #log .rostrum-scrollbar[data-axis=y]:not([hidden])")
+    page.locator("#jump").click()
+    page.get_by_role("menuitem", name="Last day").click()
+    assert page.locator("#log .scroll").evaluate("el => el.scrollTop > 0")
+    assert not errors
+    page.close()
+
+
 def _api_page(browser, demo_url, init=None):
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     if init:
