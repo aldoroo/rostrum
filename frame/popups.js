@@ -1,7 +1,7 @@
 /* What comes up over the table, the menus of the engine, popups named in the options and tips
    Their words get written out and focus is pulled to them
    A tip stands beside what it is about (data-rostrum-about), by default what lies under the pointer */
-import {TIP_SHAPE} from './focus.js';
+import {MENU_SHAPE, TIP_SHAPE} from './focus.js';
 import {clamp, reducedMotion, targetOf} from '../lib/util.js';
 
 const BESIDE_GAP = 14;
@@ -16,7 +16,7 @@ const OPENED_BY_PRESS_MS = 800;
 const PRESSABLE = 'button,[role="button"],a,label,summary,select,input,[tabindex]';
 
 /* a tip that says no more than the words the element shows is no tip, unless those words are cut at its edge */
-export function saysOnlyItsWords(tip, el) {
+function saysOnlyItsWords(tip, el) {
   const words = text => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const said = words(tip), shown = words(el.innerText);
   if (!said || !shown.includes(said)) return false;
@@ -28,11 +28,12 @@ export function saysOnlyItsWords(tip, el) {
    When none fits the tip goes to the edge of the frame further from the pointer */
 export function besideBox(about, tip, pointer, frame, lastSide = '') {
   const x = clamp(pointer.x - tip.w / 2, frame.left, frame.right - tip.w), y = clamp(pointer.y - tip.h / 2, frame.top, frame.bottom - tip.h);
+  // a tip above or below its element is moved into the frame, so a row over the frame (a page header) has it right under itself
   const places = {
     right: {left: about.right + BESIDE_GAP, top: y},
     left: {left: about.left - BESIDE_GAP - tip.w, top: y},
-    below: {left: x, top: about.bottom + BESIDE_GAP},
-    above: {left: x, top: about.top - BESIDE_GAP - tip.h},
+    below: {left: x, top: Math.max(about.bottom + BESIDE_GAP, frame.top)},
+    above: {left: x, top: Math.min(about.top - BESIDE_GAP - tip.h, frame.bottom - tip.h)},
   };
   const fits = ({left, top}) => left >= frame.left && left + tip.w <= frame.right && top >= frame.top && top + tip.h <= frame.bottom;
   for (const side of [lastSide, 'right', 'left', 'below', 'above']) if (side && fits(places[side])) return {side, ...places[side]};
@@ -55,6 +56,8 @@ export class Popups {
     this.side = '';
     /** @type {WeakMap<Element, Element | null>} what opened a popup of a site, kept while it is open */
     this.openers = new WeakMap();
+    /** @type {WeakMap<Element, {role: string, said: string}>} the words of a title the engine left on an element for a screen reader */
+    this.named = new WeakMap();
     /** @type {{el: Element, at: number} | null} */
     this.pressed = null;
     /** @type {{el: Element, text: string, only: boolean} | null} */
@@ -82,14 +85,43 @@ export class Popups {
       title.textContent = shape.dataset.tip;
       shape.prepend(title);
       delete shape.dataset.tip;
+      this.unname(shape);
     });
     // the titles the table took off elements of the page go back
     document.querySelectorAll('[data-tip]').forEach(el => {
       if (!(el instanceof HTMLElement)) return;
       el.setAttribute('title', el.dataset.tip);
       delete el.dataset.tip;
+      this.unname(el);
     });
     this.rostrum.plane.querySelectorAll('.rostrum-tip-source').forEach(source => source.classList.remove('rostrum-tip-source'));
+  }
+
+  /* what a title said stays with the element for a screen reader, words the page gave it itself are left alone */
+  name(el, role, said) {
+    if (el.hasAttribute(role)) return;
+    el.setAttribute(role, said);
+    this.named.set(el, {role, said});
+  }
+
+  unname(el) {
+    const ours = this.named.get(el);
+    this.named.delete(el);
+    if (ours && el.getAttribute(ours.role) === ours.said) el.removeAttribute(ours.role);
+  }
+
+  /* the title goes from the element to the tip, an empty one takes the tip away */
+  takeTitle(el) {
+    const said = el.getAttribute('title');
+    el.removeAttribute('title');
+    this.unname(el);
+    if (!said) {
+      delete el.dataset.tip;
+      return;
+    }
+    el.dataset.tip = said;
+    // its name when it has no words, a description otherwise
+    this.name(el, el.textContent.trim() ? 'aria-description' : 'aria-label', said);
   }
 
   /* the control of the last press when it was just now, a popup that comes up then was opened by it */
@@ -115,8 +147,8 @@ export class Popups {
   }
 
   place() {
-    const {tip, tipAbout} = this, {options, camera} = this.rostrum;
-    const frame = {left: FRAME_MARGIN, right: innerWidth - FRAME_MARGIN, top: Math.min(camera.top, options.dockTop), bottom: innerHeight - options.bottom};
+    const {tip, tipAbout} = this, {options, camera, dockTop} = this.rostrum;
+    const frame = {left: FRAME_MARGIN, right: innerWidth - FRAME_MARGIN, top: Math.min(camera.top, dockTop), bottom: innerHeight - options.bottom};
     const at = besideBox(tipAbout(), {w: tip.offsetWidth, h: tip.offsetHeight}, this.pointer, frame, this.side), left = `${Math.round(at.left)}px`, top = `${Math.round(at.top)}px`;
     this.side = at.side;
     if (tip.style.left !== left) tip.style.left = left;
@@ -148,7 +180,7 @@ export class Popups {
     const says = host.innerHTML;
     if (this.tipSays !== says) {
       this.tipSays = says;
-      // вузли сайту копіюються як є, без повторного розбору HTML, і копія не дублює їхні id
+      // the nodes of the site are copied as they are, with no HTML parsed again, and the copy does not repeat their ids
       tip.replaceChildren(...[...host.childNodes].map(node => node.cloneNode(true)));
       tip.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
     }
@@ -166,10 +198,11 @@ export class Popups {
       return;
     }
     const focuses = ours || isTip || (!!focusPopups && host.matches(focusPopups));
-    if (!(host.offsetWidth > 0 && host.offsetHeight > 0)) {
+    // a popup that folds back is gone for the focus already, the field of a dropdown folds back with its frame
+    if (!(host.offsetWidth > 0 && host.offsetHeight > 0) || host.hasAttribute('data-rostrum-closing')) {
       this.seen.delete(host);
       this.openers.delete(host);
-      if (focuses) this.rostrum.focus.close(host);
+      if (focuses) this.rostrum.focus.close(host, host.hasAttribute('data-rostrum-closing'));
       return;
     }
     const now = host.textContent, before = this.seen.get(host), long = !!longPopups && host.matches(longPopups), appear = host.dataset.rostrumAppear || '';
@@ -178,14 +211,15 @@ export class Popups {
     const span = calm ? 0 : appear ? APPEAR_MS : Math.max(140, Math.min(long ? 760 : 420, now.length * (long ? 0.6 : 3.4)));
     // what a tip is about stays sharp, a note a site shows on its own is about what the pointer stands on
     // a menu names what must stay readable while it is open with data-rostrum-sharp
-    // a menu of a site that came up right after a press keeps sharp what was pressed, wherever the pointer goes then
+    // a menu that came up right after a press keeps sharp what was pressed, wherever the pointer goes then,
+    // so the button of a dropdown under it stays readable and lit, a list laid over its button covers it anyway
     const kept = host.dataset.rostrumSharp && host.parentElement && host.parentElement.querySelector(host.dataset.rostrumSharp);
     if (!this.openers.has(host)) this.openers.set(host, this.pressedNow());
-    const opener = !ours && focuses ? this.openers.get(host) : null;
+    const opener = focuses ? this.openers.get(host) : null;
     const sharp = kept ? () => kept.getBoundingClientRect() : isTip ? () => this.tipAbout() : opener ? () => opener.getBoundingClientRect()
       : !ours && focuses && this.pointer.target ? () => this.pointer.target.getBoundingClientRect() : null;
     // the blur and the words share one duration
-    if (focuses) this.rostrum.focus.open(host, span, sharp, isTip ? TIP_SHAPE : undefined);
+    if (focuses) this.rostrum.focus.open(host, span, sharp, isTip ? TIP_SHAPE : ours ? MENU_SHAPE : undefined);
     this.rostrum.focus.run();
     if (before === now) return;
     this.seen.set(host, now);
@@ -242,7 +276,7 @@ export class Popups {
         });
       }
     });
-    this.watcher.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'style']});
+    this.watcher.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'style', 'data-rostrum-closing']});
   }
 
   /* the title of an SVG chart point shows as a tip of the engine, moving it to data-tip keeps the native tooltip away */
@@ -266,20 +300,11 @@ export class Popups {
       const title = shape && shape.querySelector(':scope>title');
       if (title) {
         shape.dataset.tip = title.textContent;
-        // без title точка лишилась би без назви для читача екрана
-        if (!shape.hasAttribute('aria-label')) shape.setAttribute('aria-label', title.textContent);
+        this.unname(shape);
+        this.name(shape, 'aria-label', title.textContent);
         title.remove();
       }
-      if (named && named.hasAttribute('title')) {
-        const said = named.getAttribute('title');
-        named.removeAttribute('title');
-        if (said) {
-          named.dataset.tip = said;
-          // what the title said stays with the element for a screen reader: its name when it has no words, a description otherwise
-          const role = named.textContent.trim() ? 'aria-description' : 'aria-label';
-          if (!named.hasAttribute(role)) named.setAttribute(role, said);
-        } else delete named.dataset.tip;
-      }
+      if (named && named.hasAttribute('title')) this.takeTitle(named);
       const text = about && !e.buttons ? about.dataset.tip : '';
       // the words under a resting pointer are read once
       if (text && !shape && (!this.plain || this.plain.el !== about || this.plain.text !== text)) this.plain = {el: about, text, only: saysOnlyItsWords(text, about)};
@@ -296,7 +321,7 @@ export class Popups {
       this.tipAbout = () => about.getBoundingClientRect();
       this.place();
     });
-    // Escape ховає підказку точки, як будь-яку підказку браузера
+    // Escape hides the tip of a point, as it does any tip of the browser
     this.rostrum.listen(window, 'keydown', e => {
       if (e.key === 'Escape' && !this.tipFrom && tip.style.display !== 'none') this.hideTip();
     });

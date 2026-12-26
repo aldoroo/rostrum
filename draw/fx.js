@@ -10,8 +10,10 @@ const CELL_FLASH = 'color-mix(in oklch,var(--rostrum-glow) 22%,transparent)';
 const NO_FLASH = 'color-mix(in oklch,var(--rostrum-glow) 0%,transparent)';
 // a page open for days must not remember every row it ever showed
 const SEEN_MOST = 50000;
-// місць, заголовків, показників і графіків мало, вони лежать окремо від рядків і клітинок таблиць
+// places, headings, readings and charts are few, they are kept apart from the rows and cells of tables
 const PLACES_MOST = 20000;
+// the shapes of a chart weigh far more than a line of text
+const PICTURES_MOST = 1000;
 // when a whole table is rewritten only this many cells run their digits, more would force a layout on every frame
 const DECODE_MOST = 40;
 // timings of the parts of an object, counted from the moment its outline lights up
@@ -43,6 +45,26 @@ const AGAIN_MS = 1500;
 function inFrame(el) {
   const r = el.getBoundingClientRect();
   return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width > 0;
+}
+
+/* tells what of an object a person can see now: what lies in the frame and in the open part of every box that scrolls or cuts
+   A log or a long table holds hundreds of rows, writing the ones nobody sees cost more than all the rest
+   On a flight places in the frame mean nothing yet, only the boxes count */
+function sightOf(root, flying) {
+  const whole = flying ? {left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity} : {left: 0, top: 0, right: innerWidth, bottom: innerHeight};
+  const windows = new Map([[root.parentElement, whole]]);
+  const windowOf = el => {
+    if (!windows.has(el)) {
+      const around = windowOf(el.parentElement);
+      const r = getComputedStyle(el).overflow === 'visible' ? null : el.getBoundingClientRect();
+      windows.set(el, r ? {left: Math.max(around.left, r.left), top: Math.max(around.top, r.top), right: Math.min(around.right, r.right), bottom: Math.min(around.bottom, r.bottom)} : around);
+    }
+    return windows.get(el);
+  };
+  return el => {
+    const at = windowOf(el.parentElement), r = el.getBoundingClientRect();
+    return r.bottom > at.top && r.top < at.bottom && r.right > at.left && r.left < at.right;
+  };
 }
 
 function write(el, delay, duration = 460) {
@@ -110,8 +132,8 @@ function morph(svg, before, after) {
   return true;
 }
 
-/* Пам'ять ефектів з межею, ключ, який знову спитали чи записали, стає наймолодшим
-   тож те, що сторінка ще показує, забувається останнім */
+/* What the effects remember, up to a limit. A key that is asked for or written becomes the youngest,
+   so what the page still shows is forgotten last */
 export class Recall {
   /** @param {number} most */
   constructor(most) {
@@ -124,7 +146,7 @@ export class Recall {
     return this.map.size;
   }
 
-  /* відомий ключ рахується використаним зараз */
+  /* asking for a known key counts as using it */
   has(key) {
     if (!this.map.has(key)) return false;
     this.set(key, this.map.get(key));
@@ -159,6 +181,13 @@ function isForm(el) {
     style.borderTopWidth !== '0px' || style.borderBottomWidth !== '0px' || style.borderLeftWidth !== '0px' || style.borderRightWidth !== '0px';
 }
 
+/* the words of the title of an object show while its data are coming: the title itself, or the element in it that holds them */
+export function titleOf(el) {
+  const title = el.querySelector(':scope > :is(h1, h2, h3, summary)');
+  if (!title || [...title.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.trim())) return title;
+  return [...title.children].find(child => child.textContent.trim()) || title;
+}
+
 export class Fx {
   /** @param {import('../index.js').Rostrum} rostrum @param {import('./writing.js').Writing} writing */
   constructor(rostrum, writing) {
@@ -166,7 +195,7 @@ export class Fx {
     this.writing = writing;
     this.selectors = rostrum.options.fx;
     this.seen = new Recall(PLACES_MOST);
-    // рядки й клітинки таблиць, довга робота наповнює їх тисячами
+    // the rows and cells of tables, thousands of them over a long session
     this.cells = new Recall(SEEN_MOST);
     this.born = new WeakMap();
     this.digits = new Digits();
@@ -174,8 +203,10 @@ export class Fx {
     this.queued = 0;
     // elements that held something when drawn, what comes into them later is a repaint
     this.drawn = new WeakSet();
-    this.pictures = new Map();
-    this.animatedAt = new Map();
+    this.pictures = new Recall(PICTURES_MOST);
+    this.animatedAt = new Recall(PICTURES_MOST);
+    /** @type {Map<Element, Map<string, Map<Element, number>>> | null} the places nth() found, kept for one flush of changes */
+    this.places = null;
     this.watch();
   }
 
@@ -215,10 +246,10 @@ export class Fx {
     this.born.delete(el);
   }
 
-  /* shows an object for the first time, in a held tab only letThrough from the wait for its data can do that */
-  ignite(el, letThrough = false) {
+  /* shows an object for the first time, one that waits for its data only letThrough can show, lag puts its contents off by this many ms */
+  ignite(el, letThrough = false, lag = 0) {
     if (this.hasLit(el)) return;
-    if (!letThrough && el.closest('.rostrum-held')) return;
+    if (!letThrough && this.rostrum.holds.keeps(el)) return;
     el.classList.add('rostrum-lit');
     this.strike(el);
     if (this.rostrum.camera.moving && !this.rostrum.flight) {
@@ -226,7 +257,7 @@ export class Fx {
       if (el.animate && !reducedMotion()) el.animate([{opacity: 0}, {opacity: 1}], {duration: PASSING_MS, easing: 'ease-out'});
       return;
     }
-    this.show(el, this.untilLanding(), true);
+    this.show(el, this.untilLanding() + lag, true);
   }
 
   readingKey(cell) {
@@ -257,17 +288,26 @@ export class Fx {
     return `${owner ? this.rostrum.keyOf(owner) : ''}|${(el.closest('[id]') || {}).id || ''}`;
   }
 
+  /* the place of el among its like in the object, a flush of many rows looks for them once */
   nth(el, selector) {
     const owner = el.closest('.rostrum-on-table');
-    return owner ? [...owner.querySelectorAll(selector)].indexOf(el) : 0;
+    if (!owner) return 0;
+    const known = this.places && this.places.get(owner) || new Map();
+    if (this.places) this.places.set(owner, known);
+    if (!known.has(selector)) known.set(selector, new Map([...owner.querySelectorAll(selector)].map((one, i) => [one, i])));
+    return known.get(selector).get(el) ?? -1;
   }
 
   table(table, delay, quiet) {
     const key = this.tableKey(table), first = !this.seen.has(key);
+    // rows that begin alike are told apart by their number
+    const alike = new Map();
     let changed = 0;
     this.seen.set(key, 1);
     [...table.querySelectorAll('tbody tr')].slice(0, 120).forEach((row, r) => {
-      const cells = [...row.children], rowKey = `${key}|${cells[0] ? cells[0].textContent.trim().slice(0, 48) : r}`, known = this.cells.has(rowKey);
+      const cells = [...row.children], begins = cells[0] ? cells[0].textContent.trim().slice(0, 48) : String(r), n = alike.get(begins) || 0;
+      alike.set(begins, n + 1);
+      const rowKey = `${key}|${begins}#${n}`, known = this.cells.has(rowKey);
       this.cells.set(rowKey, 1);
       if (!quiet && row.animate && !known) {
         if (first) {
@@ -308,10 +348,17 @@ export class Fx {
   /* the forms of something new from the largest, then its words, on one timeline */
   draft(root, delay, first = false) {
     if (reducedMotion()) return;
-    const all = [...root.querySelectorAll('*')].slice(0, LOOK_AT_MOST);
+    const all = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    while (all.length < LOOK_AT_MOST && walker.nextNode()) all.push(/** @type {any} */ (walker.currentNode));
+    const titled = root.matches('.rostrum-waiting') ? titleOf(root) : null;
     // a skeleton may hold a placeholder when its object lights up, so the data replacing it still get drawn
-    if (!first || root.closest('.rostrum-loaded')) for (const el of [root, ...all]) if (el.childNodes.length) this.drawn.add(el);
-    const inside = all.filter(el => !el.ownerSVGElement && el.offsetWidth && isForm(el));
+    if (!first || this.rostrum.holds.isFilled(root)) for (const el of [root, ...all]) if (el.childNodes.length) this.drawn.add(el);
+    const inSight = sightOf(root, !!this.rostrum.flight), sights = new Map();
+    const canSee = el => {
+      if (!sights.has(el)) sights.set(el, el === root || inSight(el));
+      return sights.get(el);
+    };
+    const inside = all.filter(el => el !== titled && !el.ownerSVGElement && el.offsetWidth && canSee(el) && isForm(el));
     if (!root.matches('.rostrum-on-table') && isForm(root)) inside.unshift(root);
     const forms = inside.map(el => ({el, area: el.offsetWidth * el.offsetHeight})).sort((a, b) => b.area - a.area).slice(0, FORMS_MOST);
     forms.forEach(({el, area}, rank) => {
@@ -321,13 +368,16 @@ export class Fx {
     });
     if (!this.writing.available) return;
     const bySize = new Map(), sizes = new Map();
-    for (const item of writtenItems(root).slice(0, WORDS_MOST)) {
+    let words = 0;
+    for (const item of writtenItems(root)) {
+      if (words === WORDS_MOST) break;
       const parent = (item.node || item.mark).parentElement;
-      if (parent.closest('svg,style,script,textarea')) continue;
+      if (parent === titled || !canSee(parent) || parent.closest('svg,style,script,textarea')) continue;
       if (!sizes.has(parent)) sizes.set(parent, Math.round(parseFloat(getComputedStyle(parent).fontSize) * this.rostrum.objectOf(parent.closest('.rostrum-on-table')).zoom));
       const size = sizes.get(parent);
       if (!bySize.has(size)) bySize.set(size, []);
       bySize.get(size).push(item);
+      words++;
     }
     const now = performance.now();
     this.writing.schedule([...bySize.keys()].sort((a, b) => b - a).map((size, rank) => {
@@ -418,7 +468,12 @@ export class Fx {
             for (let n = el.parentElement; n; n = n.parentElement) if (roots.has(n)) return false;
             return true;
           };
-          [...roots].filter(topmost).forEach(el => this.show(el, 0, false, !!this.rostrum.flight));
+          this.places = new Map();
+          try {
+            [...roots].filter(topmost).forEach(el => this.show(el, 0, false, !!this.rostrum.flight));
+          } finally {
+            this.places = null;
+          }
         });
       }
     });

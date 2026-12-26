@@ -18,7 +18,7 @@ export class Lookup {
     this.host = host;
     host.className = 'rostrum-lookup';
     input.before(host);
-    // поле має семантику combobox зі списком підказок, позначеним рядком і фактами як описом поля
+    // the field is a combobox with a list of suggestions, a marked row and its facts as the description
     const id = `rostrumLookup${++lookupIds}`;
     host.innerHTML = `<span class="rostrum-lookup-field"><span class="rostrum-lookup-slot"></span><button type="button" class="rostrum-lookup-clear" aria-label="${esc(options.labels.clear)}" hidden>×</button><span class="rostrum-lookup-facts" id="${id}Facts"></span><button type="button" class="rostrum-lookup-action" hidden>${esc(options.action.label)}</button></span>` +
       `<div class="rostrum-lookup-panel" id="${id}List" role="listbox" data-rostrum-popup data-rostrum-hands-off data-rostrum-sharp=".rostrum-lookup-field" hidden></div>`;
@@ -53,8 +53,9 @@ export class Lookup {
     this.host.replaceWith(this.input);
   }
 
-  sync() {
-    const value = this.input.value.trim(), taken = value === this.taken, over = value.length > this.options.length;
+  sync(submitted = false) {
+    const value = this.input.value.trim(), taken = value === this.taken;
+    const over = value.length > this.options.length || (submitted && this.options.exact && value && value.length !== this.options.length);
     this.host.classList.toggle('rostrum-lookup-over', over);
     if (over) this.input.setAttribute('aria-invalid', 'true');
     else this.input.removeAttribute('aria-invalid');
@@ -71,6 +72,10 @@ export class Lookup {
   }
 
   take(value) {
+    if (this.options.exact && value && value.length !== this.options.length) {
+      this.sync(true);
+      return;
+    }
     this.input.value = value;
     this.taken = value;
     this.close();
@@ -88,6 +93,7 @@ export class Lookup {
 
   draw() {
     this.rows = this.options.suggest(this.input.value.trim());
+    if (this.options.exact) this.rows = this.rows.filter(row => row.value.length === this.options.length);
     this.at = -1;
     this.input.removeAttribute('aria-activedescendant');
     this.panel.replaceChildren(...this.rows.map((row, i) => {
@@ -145,15 +151,18 @@ export class Lookup {
         const value = this.at >= 0 ? this.rows[this.at].value : input.value.trim();
         if (value.length <= options.length) this.take(value);
       } else if (e.key === 'Escape') {
-        // Escape закриває список і повертає взяте значення, фокус лишається в полі
+        // Escape closes the list and brings the taken value back, the focus stays in the field
         this.close();
         input.value = this.taken;
         this.sync();
       }
     }, {signal});
     // the site still works with the taken value, so half a value does not stay in the field
-    input.addEventListener('blur', () => {
-      if (document.activeElement === input || input.value.trim() === this.taken) return;
+    input.addEventListener('blur', e => {
+      if (document.activeElement === input) return;
+      // a press on the list takes the focus too, the list waits for it
+      if (!this.panel.contains(e.relatedTarget) && !this.panel.matches(':active')) this.close();
+      if (input.value.trim() === this.taken) return;
       input.value = this.taken;
       this.sync();
     }, {signal});

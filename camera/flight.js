@@ -3,6 +3,7 @@
 import {reducedMotion} from '../lib/util.js';
 
 const PEAK_TILT = 11 * Math.PI / 180;
+const STALLED_MS = 650;
 
 const smooth = t => t * t * t * (t * (6 * t - 15) + 10);
 
@@ -31,7 +32,8 @@ export function fly(rostrum, from, to, show) {
   rostrum.trace('flight.start', `${from}>${to}`);
   const goal = camera.of(to), {path, duration} = flightPath(start, goal);
   const there = rostrum.sectionOf(to), known = !!there && there.classList.contains('rostrum-loaded');
-  rostrum.flight = {from, to, endsAt: performance.now() + duration, waits: known};
+  const flight = {from, to, endsAt: performance.now() + duration, waits: known};
+  rostrum.flight = flight;
   // no hover during a flight, hit tests and tips would cost frames
   rostrum.plane.style.pointerEvents = 'none';
   show();
@@ -40,9 +42,22 @@ export function fly(rostrum, from, to, show) {
   // what waits at the goal is drawn as the camera lands
   rostrum.igniteAt(goal);
   if (known) for (const el of rostrum.seenFrom(goal, to)) rostrum.fx.strike(el);
+  let timer = 0;
+  const watch = frame => {
+    timer = setTimeout(() => {
+      if (rostrum.flight !== flight) return;
+      if (camera.travelling !== frame) watch(camera.travelling);
+      else {
+        rostrum.trace('flight.noFrames', to);
+        camera.land();
+      }
+    }, STALLED_MS);
+  };
   camera.travel(path, duration, () => {
+    clearTimeout(timer);
     rostrum.flight = null;
     rostrum.plane.style.pointerEvents = '';
+    if (rostrum.abort.signal.aborted) return;
     rostrum.lastMoved = 0;
     rostrum.landed();
     rostrum.lazy.wake();
@@ -50,4 +65,5 @@ export function fly(rostrum, from, to, show) {
     rostrum.neighbours.refresh();
     rostrum.collect();
   });
+  watch(camera.travelling);
 }

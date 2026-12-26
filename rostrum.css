@@ -1,7 +1,7 @@
 /* The look of the engine itself, the frame, objects, their menus and the maps
    A site overrides the tokens below with its own values */
 :where(:root[data-rostrum]) {
-  /* стіл темний, тож поля, списки й смуги прокрутки браузер малює темними */
+  /* the table is dark, so the browser draws its fields, lists and scrollbars dark */
   color-scheme: dark;
   color: var(--rostrum-ink);
   font-family: var(--rostrum-font);
@@ -10,6 +10,7 @@
   --rostrum-mut: oklch(86% 0.024 218);
   --rostrum-dim: oklch(81% 0.026 222);
   --rostrum-glow: oklch(86% 0.035 215);
+  --rostrum-note: oklch(80% 0.085 232);
   --rostrum-hair: oklch(86% 0.03 215 / 0.13);
   --rostrum-hair-strong: oklch(86% 0.035 215 / 0.4);
   --rostrum-edge: oklch(86% 0.035 215 / 0.42);
@@ -24,8 +25,11 @@
   --rostrum-autumn: oklch(82% 0.09 55);
   --rostrum-wrong: oklch(78% 0.16 27);
   --rostrum-wrong-line: oklch(72% 0.17 27);
+  --rostrum-raised: oklch(89% 0.13 98);
+  --rostrum-high: oklch(74% 0.17 27);
   --rostrum-share-low: oklch(62% 0.012 240);
   --rostrum-share-high: oklch(70% 0.19 252);
+  --rostrum-control-h: 32px;
 }
 
 :root[data-rostrum] {
@@ -50,7 +54,25 @@
   /* what is held to the lens stays with the open tab */
   [data-rostrum-plane] > .rostrum-ready:not(.rostrum-open) .rostrum-pinned { visibility: hidden; }
   /* new data were requested, what is shown stays readable and dims until they land */
-  .rostrum-on-table.rostrum-updating { opacity: var(--rostrum-stale, .62); transition: opacity .22s ease-out; }
+  .rostrum-on-table.rostrum-updating { opacity: var(--rostrum-stale, .62); transition: opacity .45s ease-out; }
+  /* a note: small blue text with an exclamation mark in a circle, for things worth knowing that are no warning */
+  .rostrum-note { display: flex; gap: 8px; align-items: baseline; margin: 8px 0 0; font: 400 .78125rem/1.45 var(--rostrum-font); color: var(--rostrum-note); }
+  .rostrum-note::before { content: "!"; flex: none; width: 1.15em; height: 1.15em; border: 1px solid currentColor; border-radius: 50%; font: 600 .6875rem/1.1em var(--rostrum-mono); text-align: center; transform: translateY(-1px); }
+  /* a number over a level: raised turns yellow, high turns red. The look ink colours the number itself, glow lights it too, mark puts
+     a short lit stroke of the same colour before it. A number without a level keeps the colour of the text */
+  .rostrum-level { --rostrum-level-ink: currentColor; color: var(--rostrum-level-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rostrum-level[data-rostrum-level="raised"] { --rostrum-level-ink: var(--rostrum-raised); }
+  .rostrum-level[data-rostrum-level="high"] { --rostrum-level-ink: var(--rostrum-high); }
+  .rostrum-level[data-rostrum-look="glow"][data-rostrum-level] { text-shadow: 0 0 9px color-mix(in oklch, var(--rostrum-level-ink) 55%, transparent); }
+  .rostrum-level[data-rostrum-look="mark"][data-rostrum-level]::before { content: ""; display: inline-block; width: 3px; height: .85em; margin-right: .4em; vertical-align: -.08em; background: var(--rostrum-level-ink); box-shadow: 0 0 6px color-mix(in oklch, var(--rostrum-level-ink) 70%, transparent); }
+  /* a table row the page marked: a thin line of the level colour around it and a soft glow inside along its edges.
+     raised is yellow, high is red. The glow is a background of the cells, so it runs along the row without seams */
+  tr[data-rostrum-mark] { --rostrum-mark-ink: var(--rostrum-raised); outline: 1px solid color-mix(in oklch, var(--rostrum-mark-ink) 80%, transparent); outline-offset: -1px;
+    --rostrum-mark-glow: linear-gradient(180deg, color-mix(in oklch, var(--rostrum-mark-ink) 22%, transparent), transparent 10px, transparent calc(100% - 10px), color-mix(in oklch, var(--rostrum-mark-ink) 22%, transparent)); }
+  tr[data-rostrum-mark="high"] { --rostrum-mark-ink: var(--rostrum-high); }
+  tr[data-rostrum-mark] > :is(td, th) { background-image: var(--rostrum-mark-glow); }
+  tr[data-rostrum-mark] > :is(td, th):first-child { background-image: linear-gradient(90deg, color-mix(in oklch, var(--rostrum-mark-ink) 22%, transparent), transparent 10px), var(--rostrum-mark-glow); }
+  tr[data-rostrum-mark] > :is(td, th):last-child { background-image: linear-gradient(270deg, color-mix(in oklch, var(--rostrum-mark-ink) 22%, transparent), transparent 10px), var(--rostrum-mark-glow); }
   /* a filter shown as a word in its own colour, it lights when on and a small word above it flips it to the opposite */
   .rostrum-facet { display: inline-flex; flex-direction: column; gap: 3px; }
   .rostrum-facet-not { all: unset; height: 1.3em; font: 400 .65625rem/1.3 var(--rostrum-mono); color: var(--rostrum-dim); cursor: pointer; }
@@ -211,13 +233,24 @@
   /* while the data of a tab are coming only what is already drawn shows
      an object the site adds during a flight stays hidden until the camera lands */
   [data-rostrum-plane] > .rostrum-held { visibility: hidden; }
-  [data-rostrum-plane] > .rostrum-held .rostrum-lit { visibility: visible; }
+  [data-rostrum-plane] > .rostrum-held :is(.rostrum-lit, .rostrum-came) { visibility: visible; }
+  /* an object still waiting for its data shows the words of its title, what stands beside them comes with the data */
+  [data-rostrum-plane] > .rostrum-held .rostrum-waiting > :is(h1, h2, h3, summary) { visibility: visible; }
+  [data-rostrum-plane] > .rostrum-held .rostrum-waiting > :is(h1, h2, h3, summary) > :not(.rostrum-waiting-title) { visibility: hidden; }
+  .rostrum-waiting { pointer-events: none; }
+  /* a mark of the site for something being worked out right now, the engine sends the light round its object, see draw/updates.js
+     without a GPU no light goes round, there the title of a waiting object breathes too */
+  [data-rostrum-busy], &[data-rostrum-software] .rostrum-waiting > :is(h1, h2, h3, summary) { animation: rostrum-breathe 1.8s ease-in-out infinite; }
   /* what was moved last lies on top of what it was moved over */
   .rostrum-on-table { position: absolute !important; box-sizing: border-box; margin: 0 !important; max-width: none !important; z-index: var(--rostrum-order, auto); }
   .rostrum-on-table.rostrum-docked { z-index: 99999; }
-  /* the plate of a tab gets its own layer before it goes along with the camera
-     only transform, a backdrop filter would keep its popups from blurring the table */
-  .rostrum-on-table.rostrum-dock { will-change: transform; }
+  /* every object on the plane lies on its own layer (the plate of a tab has it before it goes along with the camera)
+     Without it the plane, as large as all the tabs, painted its content again on each frame the camera moved it:
+     a few ms a frame on a large tab, which put a 165 Hz screen at half its rate. The paused animation of holdPlane
+     spares the plane a cull window, not this walk. Only transform, a backdrop filter would keep
+     the popups of the plate from blurring the table. A layer makes the object a stacking context: a popup of its own that
+     reaches past its edge still lies over the others, the object with an open popup is raised above them all (see above) */
+  [data-rostrum-plane] .rostrum-on-table { will-change: transform; }
   .rostrum-on-table.rostrum-pinned { z-index: 100000; transform-origin: 0 0; }
   .rostrum-on-table.rostrum-lifted { z-index: 100001; transform-origin: 0 0; }
   /* an object docked, held to the lens, carried or lying over another gets a glass body and its own rim, its light stays on the table behind it */
@@ -252,7 +285,8 @@
   #rostrumReadout { position: fixed; z-index: 7; padding: 2px 8px; font: 400 .6875rem/1.5 var(--rostrum-mono); color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); pointer-events: none; font-variant-numeric: tabular-nums; }
   /* the outline of an object flying to the rail, the object itself stays where it is */
   .rostrum-ghost { position: fixed; z-index: 8; pointer-events: none; transform-origin: 0 0; box-shadow: 0 0 0 1.5px var(--rostrum-ink), 0 0 22px color-mix(in oklch,var(--rostrum-glow) 70%,transparent), inset 0 0 30px color-mix(in oklch,var(--rostrum-glow) 20%,transparent); }
-  #rostrumPointTip { position: fixed; z-index: 9; white-space: pre-line; max-width: 520px; }
+  /* a tip stands over every open list and its field between the two, so a tip on a row of a list blurs the other rows under it */
+  #rostrumPointTip { position: fixed; z-index: 1002; white-space: pre-line; max-width: 520px; }
   /* a tip a site keeps inside an object keeps its size for the site and takes no room or scroll from the object */
   .rostrum-tip-source { visibility: hidden !important; position: fixed !important; }
   .rostrum-tip { pointer-events: none; padding: 4px 8px; color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); font: 400 .75rem/1.4 var(--rostrum-mono); }
@@ -271,6 +305,7 @@
   .rostrum-tray-body { padding: 8px 0 6px; font: 400 .8125rem/1.3 var(--rostrum-font); }
   .rostrum-focus { position: fixed; z-index: 7; pointer-events: none; mask-composite: intersect; -webkit-mask-composite: source-in; }
   .rostrum-focus-inside { position: absolute; z-index: 5; }
+  .rostrum-focus.rostrum-focus-tip { z-index: 1001; }
   .rostrum-tray-head { display: flex; flex-direction: column; gap: 2px; padding: 0 12px 8px; }
   .rostrum-tray-head b { font-weight: 400; color: var(--rostrum-ink); overflow-wrap: break-word; min-width: 0; }
   .rostrum-tray-size { font: 400 .6875rem/1.4 var(--rostrum-mono); color: var(--rostrum-mut); font-variant-numeric: tabular-nums; }
@@ -359,13 +394,13 @@
   /* the button of a tab that does not lie on the open table is off the rail, whatever display the page gave its buttons */
   button[data-tab][hidden] { display: none !important; }
 
-  /* з prefers-reduced-motion кнопка меню з'являється на місці, без ковзання */
+  /* with prefers-reduced-motion the menu button appears in place, without sliding */
   @media (prefers-reduced-motion: reduce) {
     #rostrumNotch { transform: none; }
   }
 
-  /* у режимі високого контрасту Windows браузер прибирає тіні, градієнти й кольори фону,
-     тож стан і фокус, намальовані ними, показуються рамками й лініями системних кольорів */
+  /* in the high contrast mode of Windows the browser drops shadows, gradients and background colours,
+     so states and focus drawn with them are shown by borders and lines in system colours */
   @media (forced-colors: active) {
     #rostrumNotch { border: 1px solid ButtonText; }
     #rostrumCorner { border-top: 1px solid ButtonText; border-left: 1px solid ButtonText; }
@@ -385,6 +420,8 @@
 ::highlight(rostrum-hidden) { color: transparent; text-shadow: none; }
 ::highlight(rostrum-hot) { color: var(--rostrum-glow); text-shadow: 0 0 8px var(--rostrum-glow); }
 
+@keyframes rostrum-breathe { 50% { opacity: .42; } }
+@media (prefers-reduced-motion: reduce) { [data-rostrum-busy] { animation: none !important; } }
 @keyframes rostrum-selection-wipe { to { opacity: 0; transform: translateX(10px); } }
 
 /* The default classes of charts.js, with no specificity so a page restyles them freely */
@@ -399,48 +436,252 @@
 :where(.rostrum-chart-prism .part.hot) { fill: color-mix(in oklch, var(--rostrum-wrong) 52%, transparent); }
 :where(.rostrum-chart-prism .part.lit) { fill: color-mix(in oklch, var(--rostrum-ink) 52%, transparent); }
 
-/* A scrubber from controls.js, a strip of glass lit up to the value, with the value at its right end
-   The bar that marks the hand is faint at rest and comes up with a small overshoot under the pointer */
-:where(.rostrum-scrubber) { --at: 0; position: relative; display: inline-flex; box-sizing: border-box; width: 180px; height: 30px; overflow: hidden; vertical-align: middle; cursor: ew-resize;
-  background: color-mix(in oklch, var(--rostrum-glow) 5%, transparent); box-shadow: inset 0 -1px 0 var(--rostrum-hair-strong), inset 0 1px 0 var(--rostrum-hair); user-select: none; }
-.rostrum-scrubber-fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); pointer-events: none;
-  background: linear-gradient(90deg, color-mix(in oklch, var(--rostrum-glow) 5%, transparent), color-mix(in oklch, var(--rostrum-glow) 20%, transparent));
-  box-shadow: inset -1.5px 0 0 var(--rostrum-glow), 6px 0 14px -6px var(--rostrum-glow); transition: width .15s cubic-bezier(.23,1,.32,1); }
-.rostrum-scrubber-ticks { position: absolute; left: 0; right: 0; top: 50%; height: 6px; margin-top: -3px; pointer-events: none; opacity: .75;
-  background: repeating-linear-gradient(90deg, transparent 0 calc(var(--gap, 10%) - 1px), var(--rostrum-hair-strong) calc(var(--gap, 10%) - 1px) var(--gap, 10%)); }
-.rostrum-scrubber-bar { position: absolute; top: 50%; left: calc(var(--at) * 100%); width: 3px; height: 20px; margin: -10px 0 0 -7px; pointer-events: none;
-  background: var(--rostrum-ink); box-shadow: 0 0 9px var(--rostrum-glow); opacity: .12; transform: scale(.7);
-  transition: left .15s cubic-bezier(.23,1,.32,1), opacity .18s linear, transform .25s cubic-bezier(.3,1.5,.5,1); }
-.rostrum-scrubber:is(:hover, :focus-within, [data-held]) .rostrum-scrubber-bar { opacity: .9; transform: none; }
-.rostrum-scrubber[data-held] :is(.rostrum-scrubber-fill, .rostrum-scrubber-bar) { transition: opacity .18s linear, transform .25s cubic-bezier(.3,1.5,.5,1); }
-.rostrum-scrubber:is(:hover, :focus-within, [data-held]) { background: color-mix(in oklch, var(--rostrum-glow) 8%, transparent); }
-.rostrum-scrubber:focus-within { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
-.rostrum-scrubber-label, .rostrum-scrubber-value { position: absolute; top: 50%; translate: 0 -50%; pointer-events: none; white-space: nowrap; }
-.rostrum-scrubber-label { left: 10px; color: var(--rostrum-mut); font: 400 .6875rem/1 var(--rostrum-mono); letter-spacing: .08em; text-transform: uppercase; }
-.rostrum-scrubber-value { right: 9px; color: var(--rostrum-ink); font: 500 .75rem/1 var(--rostrum-mono); font-variant-numeric: tabular-nums; text-shadow: var(--rostrum-label-glow); }
+/* A scrubber from controls.js: a range input with a face drawn over it, the input lies on top unseen, so drag, keys and events stay the browser's
+   The look comes from data-rostrum-look on the input (on the host of a span): lens, the default, shape and scale are drawn on a canvas
+   by faces.js; meter, a row of cells lit up to the value; strip, a strip of glass lit up to the value
+   lens, shape and scale with data-rostrum-input get a field for the number at the right of the ruler; nothing here moves by transform */
+.rostrum-scrubber:is([data-rostrum-look="lens"], [data-rostrum-look="shape"], [data-rostrum-look="scale"]) {
+  /* the field is as wide as the longest number of the slider (--rostrum-field-chars, set by controls.js), a digit of the mono face is .6 of its size */
+  --rostrum-field-width: calc(var(--rostrum-field-chars, 6) * .45rem + 16px);
+  & > :is(.rostrum-scrubber-fill, .rostrum-scrubber-ticks, .rostrum-scrubber-bar, .rostrum-scrubber-label, .rostrum-scrubber-value) { display: none; }
+  & > .rostrum-scrubber-face { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+  /* the ruler of a face leaves 12px at each end for half a number, the input leaves them too, so the pointer and the needle meet */
+  & > input[type="range"] { left: 12px; right: 12px; width: calc(100% - 24px); }
+  /* a field for the number takes the right end, the ruler and the input under it end before it */
+  &[data-rostrum-field] > .rostrum-scrubber-face { width: calc(100% - var(--rostrum-field-width) - 10px); }
+  &[data-rostrum-field] > input[type="range"] { right: calc(var(--rostrum-field-width) + 22px); width: calc(100% - var(--rostrum-field-width) - 34px); }
+}
+.rostrum-scrubber[data-rostrum-look="lens"] { height: 46px; }
+.rostrum-scrubber[data-rostrum-look="shape"] { height: 96px; }
+.rostrum-scrubber[data-rostrum-look="scale"] { height: 34px; }
+.rostrum-scrubber[data-rostrum-look="scale"][data-rostrum-numbers] { height: 46px; }
+/* the field of a number stands in corner marks like a readout, lit while it is typed in, red for a moment when it was not a number
+   a page styles its text inputs with rules like html[data-x] input:not([type=checkbox]):not([type=radio]):not([type=range]), so the field
+   takes the weight of an id with :not(#rostrum-weight), an id no element has, which outweighs any such rule, and it says every property they set */
+.rostrum-scrubber > input.rostrum-scrubber-field:not(#rostrum-weight) {
+  --c: var(--rostrum-hair-strong); position: absolute; right: 0; top: 50%; translate: 0 -50%; box-sizing: border-box; width: var(--rostrum-field-width, 60px); height: 24px;
+  min-width: 0; min-height: 0; margin: 0; padding: 0 7px; border: 0; border-radius: 0; outline: 0; box-shadow: none; opacity: 1;
+  color: var(--rostrum-ink); font: 500 .75rem/1 var(--rostrum-mono); font-variant-numeric: tabular-nums; letter-spacing: 0; text-align: right; text-shadow: none; caret-color: var(--rostrum-glow); cursor: text;
+  background: linear-gradient(var(--c), var(--c)) 0 0 / 4px 1px, linear-gradient(var(--c), var(--c)) 0 0 / 1px 4px, linear-gradient(var(--c), var(--c)) 100% 0 / 4px 1px, linear-gradient(var(--c), var(--c)) 100% 0 / 1px 4px,
+    linear-gradient(var(--c), var(--c)) 0 100% / 4px 1px, linear-gradient(var(--c), var(--c)) 0 100% / 1px 4px, linear-gradient(var(--c), var(--c)) 100% 100% / 4px 1px, linear-gradient(var(--c), var(--c)) 100% 100% / 1px 4px;
+  background-repeat: no-repeat; background-color: transparent; transition: background-color .16s linear;
+  &:hover { --c: color-mix(in oklch, var(--rostrum-ink) 70%, transparent); box-shadow: none; }
+  &:focus, &:focus-visible { --c: var(--rostrum-glow); outline: 0; box-shadow: none; background-color: color-mix(in oklch, var(--rostrum-glow) 8%, transparent); text-shadow: var(--rostrum-label-glow); }
+  &[aria-invalid="true"] { --c: var(--rostrum-wrong); color: var(--rostrum-wrong); }
+}
+:where(.rostrum-scrubber) { --at: 0; position: relative; display: inline-flex; box-sizing: border-box; width: 180px; height: 30px; vertical-align: middle; cursor: ew-resize; user-select: none; }
+.rostrum-scrubber > :is(.rostrum-scrubber-fill, .rostrum-scrubber-ticks, .rostrum-scrubber-bar, .rostrum-scrubber-label, .rostrum-scrubber-value) { position: absolute; pointer-events: none; }
+/* a slider in the hand or under the keys shows it by its own light, the lens of a face, the reticle of scale, the cells of meter, so it has no outline */
+.rostrum-scrubber-label, .rostrum-scrubber-value { white-space: nowrap; }
+.rostrum-scrubber-label { color: var(--rostrum-mut); font: 400 .6875rem/1 var(--rostrum-mono); letter-spacing: .08em; text-transform: uppercase; }
+.rostrum-scrubber-value { color: var(--rostrum-ink); font: 500 .75rem/1 var(--rostrum-mono); font-variant-numeric: tabular-nums; text-shadow: var(--rostrum-label-glow); }
 .rostrum-scrubber > input[type="range"] { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0; border: 0; opacity: 0; cursor: ew-resize; appearance: none; -webkit-appearance: none; }
+
+/* meter: twenty-odd cells, the ones up to the value lit, the lit row is cut by a mask so its cells stand where the dim ones do */
+.rostrum-scrubber[data-rostrum-look="meter"] {
+  --cells: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); --dim: var(--rostrum-hair-strong);
+  &::before { content: ""; position: absolute; left: 0; right: 0; top: 16px; height: 10px; background: var(--dim); -webkit-mask: var(--cells); mask: var(--cells); pointer-events: none; }
+  & > .rostrum-scrubber-label { left: 0; top: 2px; }
+  & > .rostrum-scrubber-value { right: 0; top: 1px; }
+  & > .rostrum-scrubber-fill { left: 0; right: 0; top: 16px; height: 10px; background: linear-gradient(90deg, color-mix(in oklch, var(--rostrum-glow) 45%, transparent), var(--rostrum-glow));
+    -webkit-mask: var(--cells), linear-gradient(90deg, #000 calc(var(--at) * 100%), transparent 0); -webkit-mask-composite: source-in;
+    mask: var(--cells), linear-gradient(90deg, #000 calc(var(--at) * 100%), transparent 0); mask-composite: intersect; }
+  & > :is(.rostrum-scrubber-ticks, .rostrum-scrubber-bar) { display: none; }
+  &:is(:hover, :focus-within, [data-held]) { --dim: color-mix(in oklch, var(--rostrum-ink) 40%, transparent); }
+  &:is(:hover, :focus-within, [data-held]) > .rostrum-scrubber-fill { filter: drop-shadow(0 0 4px color-mix(in oklch, var(--rostrum-glow) 80%, transparent)); }
+}
+
+/* strip: a strip of glass lit up to the value with the value at its right end, the bar that marks the hand comes up under the pointer */
+.rostrum-scrubber[data-rostrum-look="strip"] {
+  overflow: hidden; background: color-mix(in oklch, var(--rostrum-glow) 5%, transparent); box-shadow: inset 0 -1px 0 var(--rostrum-hair-strong), inset 0 1px 0 var(--rostrum-hair);
+  & > .rostrum-scrubber-fill { inset: 0 auto 0 0; width: calc(var(--at) * 100%);
+    background: linear-gradient(90deg, color-mix(in oklch, var(--rostrum-glow) 5%, transparent), color-mix(in oklch, var(--rostrum-glow) 20%, transparent));
+    box-shadow: inset -1.5px 0 0 var(--rostrum-glow), 6px 0 14px -6px var(--rostrum-glow); transition: width .15s cubic-bezier(.23,1,.32,1); }
+  & > .rostrum-scrubber-ticks { left: 0; right: 0; top: 12px; height: 6px; opacity: .75;
+    background: repeating-linear-gradient(90deg, transparent 0 calc(var(--gap, 10%) - 1px), var(--rostrum-hair-strong) calc(var(--gap, 10%) - 1px) var(--gap, 10%)); }
+  & > .rostrum-scrubber-bar { top: 5px; left: calc(var(--at) * 100%); width: 3px; height: 20px; margin-left: -7px; background: var(--rostrum-ink); box-shadow: 0 0 9px var(--rostrum-glow);
+    opacity: .12; transition: left .15s cubic-bezier(.23,1,.32,1), opacity .18s linear; }
+  & > :is(.rostrum-scrubber-label, .rostrum-scrubber-value) { top: 50%; translate: 0 -50%; }
+  & > .rostrum-scrubber-label { left: 10px; }
+  & > .rostrum-scrubber-value { right: 9px; }
+  &:is(:hover, :focus-within, [data-held]) { background: color-mix(in oklch, var(--rostrum-glow) 8%, transparent); }
+  &:is(:hover, :focus-within, [data-held]) > .rostrum-scrubber-bar { opacity: .9; }
+  &[data-held] > :is(.rostrum-scrubber-fill, .rostrum-scrubber-bar) { transition: opacity .18s linear; }
+}
 /* the thumb of the unseen input is a pixel wide, so the value under the pointer is the one the strip shows there */
 .rostrum-scrubber > input[type="range"]::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 1px; height: 30px; margin: 0; border: 0; }
 .rostrum-scrubber > input[type="range"]::-moz-range-thumb { width: 1px; height: 30px; border: 0; }
 .rostrum-scrubber:has(> input:disabled) { opacity: .5; cursor: not-allowed; }
 
-/* A switch from controls.js, a slot with a rail through it and a knob of lit glass, --on runs from 0 to 1 with the knob
-   A site names the colour of "on" in --rostrum-switch-on */
-.rostrum-switch { --on: 0; --lit: var(--rostrum-switch-on, var(--rostrum-spring)); position: relative; flex: none; display: inline-block; box-sizing: border-box; width: 46px; height: 22px; vertical-align: middle; cursor: pointer;
-  background: linear-gradient(var(--rostrum-hair-strong), var(--rostrum-hair-strong)) 50% 50% / calc(100% - 12px) 1px no-repeat, color-mix(in oklch, var(--lit) calc(var(--on) * 24%), color-mix(in oklch, var(--rostrum-glow) 5%, transparent));
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--lit) calc(var(--on) * 100%), var(--rostrum-hair-strong)), 0 0 calc(var(--on) * 12px) -3px var(--lit); }
-.rostrum-switch > i { position: absolute; left: 3px; top: 3px; width: 18px; height: 16px; will-change: transform, width;
-  background: color-mix(in oklch, var(--lit) calc(var(--on) * 100%), var(--rostrum-mut)); box-shadow: inset 0 1.5px 0 color-mix(in oklch, white 55%, transparent), 0 0 calc(4px + var(--on) * 8px) color-mix(in oklch, var(--lit) calc(var(--on) * 100%), var(--rostrum-glow)); }
-.rostrum-switch-box { position: absolute; width: 46px; height: 22px; margin: 0; opacity: 0; cursor: pointer; }
-:is([aria-disabled="true"], :disabled) > .rostrum-switch, .rostrum-switch-box:disabled + .rostrum-switch { opacity: .45; cursor: not-allowed; }
+/* A switch from controls.js. The look comes from data-rostrum-look on the switch:
+   track, the default, a slot of glass with a square knob that slides and light filling the slot behind it;
+   lamp, a small lamp that lights up, for a filter beside its word; check, a box in corner marks that fills;
+   bars, a cell of five bars that light up one after another; rail, a cursor running along a hairline;
+   dial, a needle that turns over a lit arc; readout, a word in corner marks, OFF and ON by default;
+   beacon, a diamond in a sight that lights and sends out a ring; core, a line of light between two brackets
+   data-on on the drawn part says the state and data-flip the last change, a site names the colour of "on"
+   in --rostrum-switch-on and the words of readout in --rostrum-switch-off-word and --rostrum-switch-on-word */
+.rostrum-switch { --lit: var(--rostrum-switch-on, var(--rostrum-glow)); position: relative; flex: none; display: inline-block; box-sizing: border-box; vertical-align: middle; cursor: pointer; }
+.rostrum-switch > i { position: absolute; display: block; pointer-events: none; }
+.rostrum-switch:is([data-rostrum-look="track"], :not([data-rostrum-look])) { width: 34px; height: 16px;
+  background: color-mix(in oklch, var(--rostrum-glow) 4%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); transition: box-shadow .2s linear; }
+.rostrum-switch:is([data-rostrum-look="track"], :not([data-rostrum-look]))::before { content: ""; position: absolute; inset: 2px; transform-origin: 0 50%; transform: scaleX(0);
+  background: linear-gradient(90deg, color-mix(in oklch, var(--lit) 6%, transparent), color-mix(in oklch, var(--lit) 30%, transparent)); transition: transform .24s cubic-bezier(.2,.8,.2,1); }
+.rostrum-switch:is([data-rostrum-look="track"], :not([data-rostrum-look])) > i { left: 2px; top: 2px; width: 12px; height: 12px;
+  background: color-mix(in oklch, var(--rostrum-mut) 70%, transparent); box-shadow: inset 0 1px 0 color-mix(in oklch, white 40%, transparent);
+  transition: transform .24s cubic-bezier(.2,.8,.2,1), background .2s linear, box-shadow .2s linear; }
+.rostrum-switch:is([data-rostrum-look="track"], :not([data-rostrum-look]))[data-on="true"] { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--lit) 70%, transparent), 0 0 12px -5px var(--lit); }
+.rostrum-switch:is([data-rostrum-look="track"], :not([data-rostrum-look]))[data-on="true"]::before { transform: scaleX(1); }
+.rostrum-switch:is([data-rostrum-look="track"], :not([data-rostrum-look]))[data-on="true"] > i { transform: translateX(18px); background: var(--lit);
+  box-shadow: inset 0 1.5px 0 color-mix(in oklch, white 60%, transparent), 0 0 9px color-mix(in oklch, var(--lit) 80%, transparent); }
+.rostrum-switch[data-rostrum-look="lamp"] { width: 8px; height: 8px; margin: 0 2px; }
+.rostrum-switch[data-rostrum-look="lamp"] > i { inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--rostrum-dim); transition: background .18s linear, box-shadow .18s linear; }
+.rostrum-switch[data-rostrum-look="lamp"][data-on="true"] > i { background: var(--lit); box-shadow: 0 0 6px var(--lit), 0 0 14px -2px var(--lit); }
+.rostrum-switch[data-rostrum-look="check"] { --c: var(--rostrum-hair-strong); width: 14px; height: 14px;
+  background: linear-gradient(var(--c), var(--c)) 0 0 / 4px 1px, linear-gradient(var(--c), var(--c)) 0 0 / 1px 4px, linear-gradient(var(--c), var(--c)) 100% 0 / 4px 1px, linear-gradient(var(--c), var(--c)) 100% 0 / 1px 4px,
+    linear-gradient(var(--c), var(--c)) 0 100% / 4px 1px, linear-gradient(var(--c), var(--c)) 0 100% / 1px 4px, linear-gradient(var(--c), var(--c)) 100% 100% / 4px 1px, linear-gradient(var(--c), var(--c)) 100% 100% / 1px 4px;
+  background-repeat: no-repeat; }
+.rostrum-switch[data-rostrum-look="check"] > i { inset: 4px; background: var(--lit); box-shadow: 0 0 8px var(--lit); transform: scale(0); transition: transform .16s cubic-bezier(.2,.8,.2,1); }
+.rostrum-switch[data-rostrum-look="check"][data-on="true"] { --c: var(--rostrum-ink); }
+.rostrum-switch[data-rostrum-look="check"][data-on="true"] > i { transform: scale(1); }
+:is(:hover, :focus-visible) > .rostrum-switch:is([data-rostrum-look="track"], :not([data-rostrum-look]))[data-on="false"] { box-shadow: inset 0 0 0 1px var(--rostrum-ink); }
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="lamp"][data-on="false"] > i { box-shadow: inset 0 0 0 1px var(--rostrum-ink); }
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="check"][data-on="false"] { --c: var(--rostrum-ink); }
 
-/* A choice of one from controls.js dressSegments, a row of words with the chosen one lit on a line of light */
-.rostrum-segments { display: inline-flex; align-items: baseline; gap: 16px; vertical-align: middle; }
-.rostrum-segments > button { all: unset; box-sizing: border-box; padding: 5px 1px; cursor: pointer; white-space: nowrap; text-align: center; text-transform: none; letter-spacing: normal; text-shadow: none; color: var(--rostrum-mut); font-size: .8125rem; font-weight: 300; line-height: normal; transition: color .2s, text-shadow .2s, box-shadow .25s; }
+.rostrum-switch[data-rostrum-look="bars"] { --bar: var(--rostrum-hair-strong); --bar-glow: 0 0 0 transparent; width: 23px; height: 12px;
+  &::before, &::after, & > i, & > i::before, & > i::after { content: ""; position: absolute; top: 0; width: 3px; height: 12px; background: var(--bar); box-shadow: var(--bar-glow);
+    transition: background .09s linear, box-shadow .09s linear; transition-delay: calc((4 - var(--n)) * 38ms); }
+  &::before { --n: 0; left: 0; }
+  &::after { --n: 1; left: 5px; }
+  & > i { --n: 2; left: 10px; }
+  & > i::before { --n: 3; left: 5px; }
+  & > i::after { --n: 4; left: 10px; }
+  &[data-on="true"] { --bar: var(--lit); --bar-glow: 0 0 6px color-mix(in oklch, var(--lit) 75%, transparent); }
+  &[data-on="true"]::before, &[data-on="true"]::after, &[data-on="true"] > i, &[data-on="true"] > i::before, &[data-on="true"] > i::after { transition-delay: calc(var(--n) * 38ms); }
+}
+
+.rostrum-switch[data-rostrum-look="rail"] { --c: var(--rostrum-hair-strong); width: 30px; height: 14px;
+  background: linear-gradient(var(--c), var(--c)) 0 50% / 100% 1px, linear-gradient(var(--c), var(--c)) 0 50% / 1px 5px, linear-gradient(var(--c), var(--c)) 100% 50% / 1px 5px;
+  background-repeat: no-repeat;
+  &::before { content: ""; position: absolute; left: 0; right: 0; top: calc(50% - .5px); height: 1px; background: var(--lit); box-shadow: 0 0 6px var(--lit);
+    transform-origin: 0 50%; transform: scaleX(0); transition: transform .28s cubic-bezier(.2,.8,.2,1); }
+  & > i { left: 0; top: 0; width: 2px; height: 14px; background: var(--rostrum-mut);
+    transition: transform .28s cubic-bezier(.2,.8,.2,1), background .2s linear, box-shadow .2s linear; }
+  &[data-on="true"] { --c: color-mix(in oklch, var(--lit) 50%, transparent); }
+  &[data-on="true"]::before { transform: scaleX(1); }
+  &[data-on="true"] > i { transform: translateX(28px); background: var(--rostrum-ink); box-shadow: 0 0 5px var(--lit), 0 0 12px var(--lit); }
+}
+
+@property --rostrum-sweep { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.rostrum-switch[data-rostrum-look="dial"] { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); transition: filter .2s linear;
+  /* the arc runs with the needle from its place for off to its place for on, a browser without @property lights it at once */
+  &::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from -60deg, var(--lit) 0 var(--rostrum-sweep), transparent 0);
+    -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+    transition: --rostrum-sweep .3s cubic-bezier(.2,.8,.2,1); }
+  & > i { left: 7.25px; top: 2.5px; width: 1.5px; height: 5.5px; background: var(--rostrum-mut); transform-origin: 50% 100%; transform: rotate(-60deg);
+    transition: transform .3s cubic-bezier(.2,.8,.2,1), background .2s linear; }
+  &::after { content: ""; position: absolute; left: 7px; top: 7px; width: 2px; height: 2px; background: var(--rostrum-mut); }
+  &[data-on="true"] { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--lit) 45%, transparent); filter: drop-shadow(0 0 3px color-mix(in oklch, var(--lit) 70%, transparent)); }
+  &[data-on="true"]::before { --rostrum-sweep: 120deg; }
+  &[data-on="true"] > i, &[data-on="true"]::after { background: var(--rostrum-ink); }
+  &[data-on="true"] > i { transform: rotate(60deg); }
+}
+
+.rostrum-switch[data-rostrum-look="readout"] { --c: var(--rostrum-hair-strong); width: 36px; height: 18px;
+  background: linear-gradient(var(--c), var(--c)) 0 0 / 4px 1px, linear-gradient(var(--c), var(--c)) 0 0 / 1px 4px, linear-gradient(var(--c), var(--c)) 100% 0 / 4px 1px, linear-gradient(var(--c), var(--c)) 100% 0 / 1px 4px,
+    linear-gradient(var(--c), var(--c)) 0 100% / 4px 1px, linear-gradient(var(--c), var(--c)) 0 100% / 1px 4px, linear-gradient(var(--c), var(--c)) 100% 100% / 4px 1px, linear-gradient(var(--c), var(--c)) 100% 100% / 1px 4px;
+  background-repeat: no-repeat; transition: background-color .2s linear;
+  & > i { inset: 0; display: grid; place-items: center; color: var(--rostrum-mut); font: 500 9px/1 var(--rostrum-mono); letter-spacing: .14em; text-indent: .14em; text-transform: uppercase;
+    transition: color .2s linear, text-shadow .2s linear; }
+  & > i::before { content: var(--rostrum-switch-off-word, "OFF"); }
+  &[data-on="true"] { --c: var(--lit); background-color: color-mix(in oklch, var(--lit) 10%, transparent); }
+  &[data-on="true"] > i { color: var(--lit); text-shadow: 0 0 8px var(--lit); }
+  &[data-on="true"] > i::before { content: var(--rostrum-switch-on-word, "ON"); }
+  /* a new word comes up the way a lamp of a readout catches, two names restart the flicker on every change */
+  &[data-flip="true"] > i { animation: rostrum-switch-catch .34s linear; }
+  &[data-flip="false"] > i { animation: rostrum-switch-catch-back .22s linear; }
+}
+@keyframes rostrum-switch-catch { 0% { opacity: 0; } 18% { opacity: 1; } 34% { opacity: .25; } 52% { opacity: 1; } 70% { opacity: .6; } 100% { opacity: 1; } }
+@keyframes rostrum-switch-catch-back { 0% { opacity: 0; } 40% { opacity: .7; } 60% { opacity: .3; } 100% { opacity: 1; } }
+
+.rostrum-switch[data-rostrum-look="beacon"] { --c: var(--rostrum-hair-strong); --in: 0px; width: 17px; height: 17px;
+  background: linear-gradient(var(--c), var(--c)) 50% var(--in) / 1px 3px, linear-gradient(var(--c), var(--c)) 50% calc(100% - var(--in)) / 1px 3px,
+    linear-gradient(var(--c), var(--c)) var(--in) 50% / 3px 1px, linear-gradient(var(--c), var(--c)) calc(100% - var(--in)) 50% / 3px 1px;
+  background-repeat: no-repeat; transition: background-position .26s cubic-bezier(.2,.8,.2,1);
+  & > i { left: 5.5px; top: 5.5px; width: 6px; height: 6px; box-shadow: inset 0 0 0 1px var(--rostrum-dim); transform: rotate(45deg) scale(.72);
+    transition: transform .22s cubic-bezier(.2,.8,.2,1), background .18s linear, box-shadow .18s linear; }
+  &::after { content: ""; position: absolute; left: 5.5px; top: 5.5px; width: 6px; height: 6px; box-shadow: inset 0 0 0 1px var(--lit); opacity: 0; transform: rotate(45deg); pointer-events: none; }
+  &[data-on="true"] { --c: var(--lit); --in: 2px; }
+  &[data-on="true"] > i { background: var(--lit); box-shadow: 0 0 6px var(--lit), 0 0 14px -3px var(--lit); transform: rotate(45deg) scale(1); }
+  &[data-flip="true"]::after { animation: rostrum-switch-ring .6s cubic-bezier(.2,.7,.3,1); }
+}
+@keyframes rostrum-switch-ring { from { opacity: .9; transform: rotate(45deg) scale(.8); } to { opacity: 0; transform: rotate(45deg) scale(2.6); } }
+
+.rostrum-switch[data-rostrum-look="core"] { --c: var(--rostrum-hair-strong); width: 30px; height: 10px;
+  background: linear-gradient(var(--c), var(--c)) 0 0 / 1px 100%, linear-gradient(var(--c), var(--c)) 0 0 / 3px 1px, linear-gradient(var(--c), var(--c)) 0 100% / 3px 1px,
+    linear-gradient(var(--c), var(--c)) 100% 0 / 1px 100%, linear-gradient(var(--c), var(--c)) 100% 0 / 3px 1px, linear-gradient(var(--c), var(--c)) 100% 100% / 3px 1px;
+  background-repeat: no-repeat; transition: background-color .2s linear;
+  &::before { content: ""; position: absolute; left: 4px; right: 4px; top: 4px; height: 2px; background: repeating-linear-gradient(90deg, var(--rostrum-hair-strong) 0 2px, transparent 2px 4px);
+    transition: opacity .2s linear; }
+  & > i { left: 4px; right: 4px; top: 4px; height: 2px; background: var(--rostrum-ink); box-shadow: 0 0 4px var(--lit), 0 0 10px var(--lit);
+    transform: scaleX(0); transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+  &[data-on="true"] { --c: var(--lit); }
+  &[data-on="true"]::before { opacity: 0; }
+  &[data-on="true"] > i { transform: scaleX(1); }
+}
+
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="bars"][data-on="false"] { --bar: color-mix(in oklch, var(--rostrum-ink) 60%, transparent); }
+:is(:hover, :focus-visible) > .rostrum-switch:is([data-rostrum-look="rail"], [data-rostrum-look="readout"], [data-rostrum-look="beacon"], [data-rostrum-look="core"])[data-on="false"] { --c: var(--rostrum-ink); }
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="rail"][data-on="false"] > i { background: var(--rostrum-ink); }
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="dial"][data-on="false"] { box-shadow: inset 0 0 0 1px var(--rostrum-ink); }
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="dial"][data-on="false"] > i { background: var(--rostrum-ink); }
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="readout"][data-on="false"] > i { color: var(--rostrum-ink); }
+:is(:hover, :focus-visible) > .rostrum-switch[data-rostrum-look="beacon"][data-on="false"] > i { box-shadow: inset 0 0 0 1px var(--rostrum-ink); }
+
+.rostrum-switch-box { position: absolute; width: 34px; height: 16px; margin: 0; opacity: 0; cursor: pointer; }
+.rostrum-switch-box[data-rostrum-look="lamp"] { width: 12px; height: 12px; }
+.rostrum-switch-box[data-rostrum-look="check"] { width: 14px; height: 14px; }
+.rostrum-switch-box[data-rostrum-look="bars"] { width: 23px; height: 12px; }
+.rostrum-switch-box[data-rostrum-look="rail"] { width: 30px; height: 14px; }
+.rostrum-switch-box[data-rostrum-look="dial"] { width: 16px; height: 16px; }
+.rostrum-switch-box[data-rostrum-look="readout"] { width: 36px; height: 18px; }
+.rostrum-switch-box[data-rostrum-look="beacon"] { width: 17px; height: 17px; }
+.rostrum-switch-box[data-rostrum-look="core"] { width: 30px; height: 10px; }
+:is([aria-disabled="true"], :disabled) > .rostrum-switch, .rostrum-switch-box:disabled + .rostrum-switch { opacity: .45; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .rostrum-switch, .rostrum-switch::before, .rostrum-switch::after, .rostrum-switch > i, .rostrum-switch > i::before, .rostrum-switch > i::after { transition: none !important; animation: none !important; }
+}
+@media (forced-colors: active) { .rostrum-switch { border: 1px solid ButtonText; } .rostrum-switch[data-on="true"] > i { background: Highlight; } }
+
+/* A choice of one from controls.js dressSegments. One mark shows the chosen word and slides to the next choice
+   The look comes from data-rostrum-look on the row: line, the default, a line of light under the word;
+   plate, a plate of glass behind the word inside a hairline frame of the row; marks, corner marks around the word */
+.rostrum-segments { --x: 0px; --k: 0; --x2: 0px; position: relative; display: inline-flex; align-items: baseline; gap: 16px; vertical-align: middle; isolation: isolate; }
+.rostrum-segments > button { all: unset; position: relative; box-sizing: border-box; padding: 5px 1px; cursor: pointer; white-space: nowrap; text-align: center; text-transform: none; letter-spacing: normal; text-shadow: none;
+  color: var(--rostrum-mut); font-size: .8125rem; font-weight: 300; line-height: normal; transition: color .2s, text-shadow .2s; }
 .rostrum-segments > button:hover { color: var(--rostrum-ink); text-shadow: 0 0 12px color-mix(in oklch, var(--rostrum-glow) 90%, transparent); }
-.rostrum-segments > button[aria-checked="true"] { color: var(--rostrum-ink); font-weight: 400; box-shadow: inset 0 -1px 0 var(--rostrum-glow), 0 4px 8px -5px var(--rostrum-glow); text-shadow: 0 0 11px oklch(84% 0.08 212 / 0.34), 0 0 2px oklch(90% 0.05 212 / 0.5); }
+.rostrum-segments > button[aria-checked="true"] { color: var(--rostrum-ink); font-weight: 400; text-shadow: 0 0 11px oklch(84% 0.08 212 / 0.34), 0 0 2px oklch(90% 0.05 212 / 0.5); }
 .rostrum-segments > button:focus-visible { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
 .rostrum-segments > button:disabled { opacity: .45; cursor: not-allowed; }
+.rostrum-segments > i { position: absolute; left: 0; top: 0; bottom: 0; z-index: -1; pointer-events: none; }
+.rostrum-segments-mark { width: 100px; transform-origin: 0 50%; transform: translateX(var(--x)) scaleX(var(--k)); }
+.rostrum-segments-edge { width: 7px; display: none; }
+.rostrum-segments[data-ready] > i { transition: transform .28s cubic-bezier(.2,.8,.2,1); }
+.rostrum-segments:is([data-rostrum-look="line"], :not([data-rostrum-look])) .rostrum-segments-mark { top: auto; height: 1px; background: var(--rostrum-glow); box-shadow: 0 0 6px var(--rostrum-glow); }
+.rostrum-segments[data-rostrum-look="plate"] { gap: 0; padding: 2px; box-shadow: inset 0 0 0 1px var(--rostrum-hair); }
+.rostrum-segments[data-rostrum-look="plate"] > button { padding: 5px 14px; }
+.rostrum-segments[data-rostrum-look="plate"] .rostrum-segments-mark { top: 2px; bottom: 2px;
+  background: linear-gradient(180deg, color-mix(in oklch, var(--rostrum-glow) 24%, transparent), color-mix(in oklch, var(--rostrum-glow) 8%, transparent));
+  box-shadow: inset 0 1.5px 0 var(--rostrum-glow), 0 0 16px -7px var(--rostrum-glow); }
+.rostrum-segments[data-rostrum-look="marks"] { gap: 4px; }
+.rostrum-segments[data-rostrum-look="marks"] > button { padding: 5px 12px; }
+.rostrum-segments[data-rostrum-look="marks"] .rostrum-segments-edge { display: block; --c: var(--rostrum-ink); filter: drop-shadow(0 0 3px color-mix(in oklch, var(--rostrum-glow) 80%, transparent)); }
+.rostrum-segments[data-rostrum-look="marks"] .rostrum-segments-edge[data-side="from"] { transform: translateX(var(--x));
+  background: linear-gradient(var(--c), var(--c)) 0 0 / 7px 1px no-repeat, linear-gradient(var(--c), var(--c)) 0 0 / 1px 7px no-repeat, linear-gradient(var(--c), var(--c)) 0 100% / 7px 1px no-repeat, linear-gradient(var(--c), var(--c)) 0 100% / 1px 7px no-repeat; }
+.rostrum-segments[data-rostrum-look="marks"] .rostrum-segments-edge[data-side="to"] { transform: translateX(calc(var(--x2) - 7px));
+  background: linear-gradient(var(--c), var(--c)) 100% 0 / 7px 1px no-repeat, linear-gradient(var(--c), var(--c)) 100% 0 / 1px 7px no-repeat, linear-gradient(var(--c), var(--c)) 100% 100% / 7px 1px no-repeat, linear-gradient(var(--c), var(--c)) 100% 100% / 1px 7px no-repeat; }
+.rostrum-segments[data-rostrum-look="marks"] .rostrum-segments-mark { background: color-mix(in oklch, var(--rostrum-glow) 7%, transparent); }
+@media (prefers-reduced-motion: reduce) { .rostrum-segments[data-ready] > i { transition: none; } }
 @media (forced-colors: active) { .rostrum-segments > button[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
 /* A select from controls.js, a plate in corner brackets that says the value
    Open, the plate is the first row of its menu and the brackets close the whole menu
@@ -462,8 +703,9 @@
 .rostrum-select-value > * { grid-area: 1 / 1; }
 .rostrum-select-sizer { visibility: hidden; }
 .rostrum-select-mark { flex: none; width: 6px; height: 6px; margin: 0 1px 3px 0; border: solid currentColor; border-width: 0 1.2px 1.2px 0; rotate: 45deg; opacity: .8; transition: rotate .18s, margin .18s; }
-.rostrum-select-list { position: fixed; z-index: 1000; box-sizing: border-box; display: flex; flex-direction: column; padding: 0 0 6px; transform-origin: 0 0;
-  background: var(--rostrum-select-top), var(--rostrum-select-bottom); }
+.rostrum-select-list { position: fixed; z-index: 1000; box-sizing: border-box; display: flex; flex-direction: column; padding: 0 0 6px; transform-origin: 0 0; }
+/* a list that folds back lies under every open one, a menu or a list opened while it folds stands over it */
+:is(.rostrum-select-list, .rostrum-menu)[data-rostrum-closing] { z-index: 95; }
 .rostrum-select-list[hidden] { display: none; }
 .rostrum-select-list[data-above] { flex-direction: column-reverse; padding: 6px 0 0; transform-origin: 0 100%; }
 /* the plate as the first row of its menu, its mark turned up */
@@ -498,20 +740,185 @@
 .rostrum-select-bulk span { margin-left: auto; padding-left: 14px; color: var(--rostrum-dim); font-variant-numeric: tabular-nums; }
 /* a menu of one has no buttons for all, none and the opposite */
 .rostrum-select-bulk[hidden] { display: none; }
+/* how several picked choices combine: two words, the one in force is lit and underlined */
+.rostrum-select-join { display: flex; align-items: baseline; gap: 14px; white-space: nowrap; font: 400 .71875rem/1.3 var(--rostrum-mono); color: var(--rostrum-mut); }
+.rostrum-select-join > span { color: var(--rostrum-dim); }
+.rostrum-select-join button { all: unset; cursor: pointer; }
+.rostrum-select-join button:hover { color: var(--rostrum-ink); text-shadow: var(--rostrum-label-glow); }
+.rostrum-select-join button:focus-visible { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+.rostrum-select-join button[aria-checked="true"] { color: var(--rostrum-ink); box-shadow: 0 1px 0 var(--rostrum-ink); }
+.rostrum-select-join[hidden] { display: none; }
 .rostrum-select-nothing { padding: 6px var(--rostrum-select-pad); color: var(--rostrum-dim); font: 400 .75rem/1.3 var(--rostrum-mono); }
 /* the large look: the plate of what a page is about, longer brackets and more air around two-line choices */
 .rostrum-select[data-rostrum-look="large"], .rostrum-select-list[data-rostrum-look="large"] { --rostrum-select-pad: 12px; --rostrum-select-corner: 9px; }
 .rostrum-select[data-rostrum-look="large"] { gap: 14px; padding: 7px var(--rostrum-select-pad) 8px; }
 .rostrum-select-list[data-rostrum-look="large"] .rostrum-select-rows > button { padding: 7px var(--rostrum-select-pad) 6px; }
+/* the line look: a field written on a line, as the inputs of a form, its menu hangs on a hairline at the left */
+.rostrum-select[data-rostrum-look="line"] { --rostrum-select-line: var(--rostrum-hair-strong); --rostrum-select-pad: 2px; box-shadow: none;
+  background: linear-gradient(var(--rostrum-select-line), var(--rostrum-select-line)) 0 100% / 100% 1px no-repeat; transition: text-shadow .15s; }
+.rostrum-select[data-rostrum-look="line"]:hover { --rostrum-select-line: var(--rostrum-ink); }
+.rostrum-select-list[data-rostrum-look="line"] { --rostrum-select-pad: 12px; }
+/* the hairline a list hangs on, the line look of a select and the rule look of a menu: popup.js grows it out of the control
+   as the list opens and draws it back in as it folds; a list that opened upward grows it from below
+   Not .rostrum-rail, that is the rail of tabs of a site made of the elements */
+.rostrum-list-rail { position: absolute; left: 0; top: 0; width: 1px; height: 100%; background: var(--rostrum-hair-strong); pointer-events: none; }
+[data-above] > .rostrum-list-rail { top: auto; bottom: 0; }
+.rostrum-select-list[data-rostrum-look="line"] .rostrum-select-head { padding-left: 2px !important; }
+
+/* Corners of a list (popup.js, data-rostrum-corners): they come out of the edges of the control and go back into them */
+.rostrum-corner { --line: var(--rostrum-select-line, var(--rostrum-ink)); --size: var(--rostrum-select-corner, 7px); position: absolute; width: var(--size); height: var(--size); pointer-events: none; border: 0 solid var(--line); }
+.rostrum-corner[data-at="tl"] { left: 0; top: 0; border-width: 1px 0 0 1px; }
+.rostrum-corner[data-at="tr"] { right: 0; top: 0; border-width: 1px 1px 0 0; }
+.rostrum-corner[data-at="bl"] { left: 0; bottom: 0; border-width: 0 0 1px 1px; }
+.rostrum-corner[data-at="br"] { right: 0; bottom: 0; border-width: 0 1px 1px 0; }
+[data-rostrum-closing] { pointer-events: none !important; }
 
 /* An object a person made taller or lower: its box that scrolls (.rostrum-fill, object.js) takes all the height the rest leaves */
 .rostrum-on-table.rostrum-sized { display: flex !important; flex-direction: column; }
 .rostrum-on-table.rostrum-sized > * { flex: none; }
 .rostrum-on-table.rostrum-sized > .rostrum-fill { flex: 1 1 0; min-height: 0; height: auto !important; max-height: none !important; }
 
-/* A box that scrolls inside an object has a thin hairline bar with no track, lit while the pointer is over it */
-:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *) { scrollbar-width: thin; scrollbar-color: var(--rostrum-hair-strong) transparent; }
-:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *):hover { scrollbar-color: color-mix(in oklch, var(--rostrum-glow) 72%, transparent) transparent; }
+/* A box that scrolls inside an object gets the fill bar of scrollbars.js, drawn over the bar of the browser, see below;
+   data-rostrum-scroll on the box names another look, hair keeps this thin hairline bar of the browser and none leaves no bar at all;
+   a box the engine has not dressed yet shows the hairline too
+   the bar of the browser keeps one width all the time, a bar that changed its width under the pointer moved the content of its box
+   by a part of a pixel and the words beside it shook. The bars are drawn for Chromium */
+:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *)::-webkit-scrollbar { width: 6px; height: 6px; }
+:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *)::-webkit-scrollbar-track { background: transparent; }
+:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *)::-webkit-scrollbar-corner { background: transparent; }
+:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *)::-webkit-scrollbar-thumb { background: var(--rostrum-hair-strong); }
+:where(:root[data-rostrum] .rostrum-on-table, :root[data-rostrum] .rostrum-on-table *)::-webkit-scrollbar-thumb:hover { background: color-mix(in oklch, var(--rostrum-glow) 72%, transparent); }
+[data-rostrum-scroll~="none"] { scrollbar-width: none; }
+
+/* The drawn bars lie over the bar of the browser, which is unseen and still takes the drag and the clicks
+   its thumb keeps the least length of a drawn thumb, so the hand finds the real thumb where it sees the drawn one */
+:is([data-rostrum-scroll~="fill"], [data-rostrum-scroll~="capsule"], [data-rostrum-scroll~="gauge"], [data-rostrum-scroll~="beam"], [data-rostrum-scroll~="rail"], [data-rostrum-scroll~="ticks"], [data-rostrum-scroll~="quiet"]) {
+  &::-webkit-scrollbar { width: 12px; height: 12px; }
+  &::-webkit-scrollbar-track, &::-webkit-scrollbar-corner { background: transparent; }
+  &::-webkit-scrollbar-thumb { background: transparent; min-height: 28px; min-width: 28px; }
+}
+:is([data-rostrum-scroll~="fill"], [data-rostrum-scroll~="capsule"], [data-rostrum-scroll="quiet"])::-webkit-scrollbar { width: 14px; height: 14px; }
+[data-rostrum-scroll~="rail"]::-webkit-scrollbar { width: 9px; height: 9px; }
+/* a scrollbar-width or scrollbar-color the page gave the box makes Chromium forget the bar above and draw its own under the drawn one,
+   so under a drawn bar the engine holds them whatever the page said; a page that wants the bar of the browser names hair */
+@supports selector(::-webkit-scrollbar) {
+  :is([data-rostrum-scroll~="fill"], [data-rostrum-scroll~="capsule"], [data-rostrum-scroll~="gauge"], [data-rostrum-scroll~="beam"], [data-rostrum-scroll~="rail"], [data-rostrum-scroll~="ticks"], [data-rostrum-scroll~="quiet"]) { scrollbar-width: auto !important; scrollbar-color: auto !important; }
+}
+@supports not selector(::-webkit-scrollbar) {
+  :is([data-rostrum-scroll~="fill"], [data-rostrum-scroll~="capsule"], [data-rostrum-scroll~="gauge"], [data-rostrum-scroll~="beam"], [data-rostrum-scroll~="rail"], [data-rostrum-scroll~="ticks"], [data-rostrum-scroll~="quiet"]) { scrollbar-color: transparent transparent !important; }
+}
+
+/* fill and capsule are vessels of glass lit from the top as the box scrolls down: fill the length of the box, it stands for all the content
+   and a press or a drag on it takes the box there; capsule the size of a thumb, it runs down the track with the scroll
+   the edge of the light glows harder while the light pours (--heat); all of it is sizes, colours and backgrounds, nothing moves by transform */
+.rostrum-scrollbar:is([data-rostrum-look="fill"], [data-rostrum-look="capsule"]) {
+  --level: 0; --heat: 0; --edge: var(--rostrum-hair-strong); --corner: color-mix(in oklch, var(--rostrum-ink) 55%, transparent);
+  --glass: color-mix(in oklch, var(--rostrum-glow) 6%, transparent); --lit: color-mix(in oklch, var(--rostrum-glow) 30%, transparent);
+  & > .rostrum-scrollbar-vessel { box-shadow: inset 0 0 0 1px var(--edge); transition: box-shadow .18s linear;
+    background: linear-gradient(var(--corner), var(--corner)) 0 0 / 3px 1px, linear-gradient(var(--corner), var(--corner)) 0 0 / 1px 3px,
+      linear-gradient(var(--corner), var(--corner)) 100% 0 / 3px 1px, linear-gradient(var(--corner), var(--corner)) 100% 0 / 1px 3px,
+      linear-gradient(var(--corner), var(--corner)) 0 100% / 3px 1px, linear-gradient(var(--corner), var(--corner)) 0 100% / 1px 3px,
+      linear-gradient(var(--corner), var(--corner)) 100% 100% / 3px 1px, linear-gradient(var(--corner), var(--corner)) 100% 100% / 1px 3px;
+    background-repeat: no-repeat; }
+  & .rostrum-scrollbar-level { position: absolute; display: block; }
+  &[data-axis="y"] .rostrum-scrollbar-level { left: 2px; right: 2px; top: 2px; height: calc(var(--level) * (100% - 4px)); background: linear-gradient(to bottom, var(--glass), var(--lit)); }
+  &[data-axis="x"] .rostrum-scrollbar-level { top: 2px; bottom: 2px; left: 2px; width: calc(var(--level) * (100% - 4px)); background: linear-gradient(to right, var(--glass), var(--lit)); }
+  /* the edge of the light, brighter and wider in its glow the faster the light pours */
+  & .rostrum-scrollbar-level::after { content: ""; position: absolute; background: var(--rostrum-ink);
+    box-shadow: 0 0 calc(3px + var(--heat) * 8px) calc(var(--heat) * 1px) color-mix(in oklch, var(--rostrum-glow) calc(50% + var(--heat) * 50%), transparent); }
+  &[data-axis="y"] .rostrum-scrollbar-level::after { left: 0; right: 0; bottom: 0; height: 1px; }
+  &[data-axis="x"] .rostrum-scrollbar-level::after { top: 0; bottom: 0; right: 0; width: 1px; }
+  &[data-empty] .rostrum-scrollbar-level::after { display: none; }
+  &:is([data-near], [data-held]) { --edge: color-mix(in oklch, var(--rostrum-ink) 50%, transparent); --corner: var(--rostrum-ink); --lit: color-mix(in oklch, var(--rostrum-glow) 42%, transparent); }
+  &[data-held] > .rostrum-scrollbar-vessel { box-shadow: inset 0 0 0 1px var(--edge), 0 0 10px -3px var(--rostrum-glow); }
+}
+.rostrum-scrollbar[data-rostrum-look="fill"] {
+  & > .rostrum-scrollbar-vessel { pointer-events: auto; }
+  &[data-axis="y"] > .rostrum-scrollbar-vessel { left: 2px; right: 2px; top: 2px; bottom: 2px; cursor: ns-resize; }
+  &[data-axis="x"] > .rostrum-scrollbar-vessel { top: 2px; bottom: 2px; left: 2px; right: 2px; cursor: ew-resize; }
+}
+.rostrum-scrollbar[data-rostrum-look="capsule"] {
+  &[data-axis="y"] > .rostrum-scrollbar-vessel { left: 2px; right: 2px; top: var(--from); height: var(--thumb); }
+  &[data-axis="x"] > .rostrum-scrollbar-vessel { top: 2px; bottom: 2px; left: var(--from); width: var(--thumb); }
+}
+.rostrum-scrollbar { --from: 0px; --thumb: 28px; --step: 0px; --trail: 0px; --c: var(--rostrum-hair-strong); --core: color-mix(in oklch, var(--rostrum-glow) 62%, transparent);
+  position: absolute; z-index: 2; box-sizing: border-box; pointer-events: none; }
+.rostrum-scrollbar > i { position: absolute; display: block; }
+.rostrum-scrollbar[data-near] { --c: color-mix(in oklch, var(--rostrum-ink) 75%, transparent); --core: var(--rostrum-ink); }
+.rostrum-scrollbar[data-held] { --c: var(--rostrum-ink); --core: var(--rostrum-ink); }
+
+/* gauge: a hairline track with a mark at every screen of the content and a thumb in brackets with a lit core */
+.rostrum-scrollbar[data-rostrum-look="gauge"] {
+  & > .rostrum-scrollbar-marks { inset: 0; }
+  &[data-axis="y"] > .rostrum-scrollbar-marks { background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) 50% 0 / 1px 100% no-repeat,
+    repeating-linear-gradient(to bottom, transparent 0 calc(var(--step) - 1px), var(--rostrum-hair-strong) calc(var(--step) - 1px) var(--step)) 50% 0 / 5px 100% no-repeat; }
+  &[data-axis="x"] > .rostrum-scrollbar-marks { background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) 0 50% / 100% 1px no-repeat,
+    repeating-linear-gradient(to right, transparent 0 calc(var(--step) - 1px), var(--rostrum-hair-strong) calc(var(--step) - 1px) var(--step)) 0 50% / 100% 5px no-repeat; }
+  &[data-crowded] > .rostrum-scrollbar-marks { background-size: 1px 100%, 0 0; }
+  &[data-crowded][data-axis="x"] > .rostrum-scrollbar-marks { background-size: 100% 1px, 0 0; }
+  & > .rostrum-scrollbar-thumb { background-repeat: no-repeat; }
+  &[data-axis="y"] > .rostrum-scrollbar-thumb { left: 2px; right: 2px; top: var(--from); height: var(--thumb);
+    background-image: linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)),
+      linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)), linear-gradient(var(--core), var(--core));
+    background-position: 0 0, 0 0, 100% 0, 0 100%, 0 100%, 100% 100%, 50% 50%;
+    background-size: 100% 1px, 1px 4px, 1px 4px, 100% 1px, 1px 4px, 1px 4px, 2px calc(100% - 9px); }
+  &[data-axis="x"] > .rostrum-scrollbar-thumb { top: 2px; bottom: 2px; left: var(--from); width: var(--thumb);
+    background-image: linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)),
+      linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)), linear-gradient(var(--core), var(--core));
+    background-position: 0 0, 0 0, 0 100%, 100% 0, 100% 0, 100% 100%, 50% 50%;
+    background-size: 1px 100%, 4px 1px, 4px 1px, 1px 100%, 4px 1px, 4px 1px, calc(100% - 9px) 2px; }
+  &:is([data-near], [data-held]) > .rostrum-scrollbar-thumb { filter: drop-shadow(0 0 3px color-mix(in oklch, var(--rostrum-glow) 85%, transparent)); }
+}
+
+/* beam: a line of light on a hairline, while the box scrolls a trail stretches behind it, the faster the longer */
+.rostrum-scrollbar[data-rostrum-look="beam"] {
+  --core: color-mix(in oklch, var(--rostrum-glow) 88%, transparent);
+  & > .rostrum-scrollbar-marks { display: none; }
+  &[data-axis="y"] { background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) 50% 0 / 1px 100% no-repeat; }
+  &[data-axis="x"] { background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) 0 50% / 100% 1px no-repeat; }
+  & > .rostrum-scrollbar-thumb { box-shadow: 0 0 7px -1px var(--rostrum-glow); }
+  &[data-axis="y"] > .rostrum-scrollbar-thumb { left: calc(50% - 1px); width: 2px; top: var(--from); height: var(--thumb);
+    background: linear-gradient(to bottom, transparent, var(--core) 5px calc(100% - 5px), transparent); }
+  &[data-axis="x"] > .rostrum-scrollbar-thumb { top: calc(50% - 1px); height: 2px; left: var(--from); width: var(--thumb);
+    background: linear-gradient(to right, transparent, var(--core) 5px calc(100% - 5px), transparent); }
+  &:is([data-near], [data-held])[data-axis="y"] > .rostrum-scrollbar-thumb { left: calc(50% - 1.5px); width: 3px; box-shadow: 0 0 9px var(--rostrum-glow); }
+  &:is([data-near], [data-held])[data-axis="x"] > .rostrum-scrollbar-thumb { top: calc(50% - 1.5px); height: 3px; box-shadow: 0 0 9px var(--rostrum-glow); }
+  & > .rostrum-scrollbar-thumb::before { content: ""; position: absolute; transition: height .3s cubic-bezier(.2,.8,.2,1), width .3s cubic-bezier(.2,.8,.2,1); }
+  &[data-axis="y"] > .rostrum-scrollbar-thumb::before { left: 0; right: 0; height: var(--trail); }
+  &[data-axis="x"] > .rostrum-scrollbar-thumb::before { top: 0; bottom: 0; width: var(--trail); }
+  &[data-axis="y"][data-dir="on"] > .rostrum-scrollbar-thumb::before { bottom: calc(100% - 5px); background: linear-gradient(to top, color-mix(in oklch, var(--rostrum-glow) 75%, transparent), transparent); }
+  &[data-axis="y"][data-dir="back"] > .rostrum-scrollbar-thumb::before { top: calc(100% - 5px); background: linear-gradient(to bottom, color-mix(in oklch, var(--rostrum-glow) 75%, transparent), transparent); }
+  &[data-axis="x"][data-dir="on"] > .rostrum-scrollbar-thumb::before { right: calc(100% - 5px); background: linear-gradient(to left, color-mix(in oklch, var(--rostrum-glow) 75%, transparent), transparent); }
+  &[data-axis="x"][data-dir="back"] > .rostrum-scrollbar-thumb::before { left: calc(100% - 5px); background: linear-gradient(to right, color-mix(in oklch, var(--rostrum-glow) 75%, transparent), transparent); }
+}
+/* rail: a hairline track and a thumb of glass */
+.rostrum-scrollbar[data-rostrum-look="rail"] {
+  & > .rostrum-scrollbar-marks { inset: 0; }
+  &[data-axis="y"] > .rostrum-scrollbar-marks { background: linear-gradient(var(--rostrum-hair-strong), var(--rostrum-hair-strong)) 50% 0 / 1px 100% no-repeat; }
+  &[data-axis="x"] > .rostrum-scrollbar-marks { background: linear-gradient(var(--rostrum-hair-strong), var(--rostrum-hair-strong)) 0 50% / 100% 1px no-repeat; }
+  & > .rostrum-scrollbar-thumb { --a: color-mix(in oklch, var(--rostrum-glow) 40%, transparent); --b: color-mix(in oklch, var(--rostrum-glow) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--rostrum-glow) 55%, transparent); transition: box-shadow .14s linear; }
+  &[data-axis="y"] > .rostrum-scrollbar-thumb { left: 1px; right: 1px; top: var(--from); height: var(--thumb); background: linear-gradient(90deg, var(--a), var(--b)); }
+  &[data-axis="x"] > .rostrum-scrollbar-thumb { top: 1px; bottom: 1px; left: var(--from); width: var(--thumb); background: linear-gradient(180deg, var(--a), var(--b)); }
+  &:is([data-near], [data-held]) > .rostrum-scrollbar-thumb { --a: color-mix(in oklch, var(--rostrum-glow) 60%, transparent); --b: color-mix(in oklch, var(--rostrum-glow) 26%, transparent);
+    box-shadow: inset 0 0 0 1px var(--rostrum-ink); }
+}
+
+/* ticks: a scale of marks every 10px along the outer side, and a lit needle on it */
+.rostrum-scrollbar[data-rostrum-look="ticks"] {
+  & > .rostrum-scrollbar-marks { inset: 0; }
+  &[data-axis="y"] > .rostrum-scrollbar-marks { background: repeating-linear-gradient(to bottom, var(--rostrum-hair-strong) 0 1px, transparent 1px 10px) 100% 0 / 5px 100% no-repeat; }
+  &[data-axis="x"] > .rostrum-scrollbar-marks { background: repeating-linear-gradient(to right, var(--rostrum-hair-strong) 0 1px, transparent 1px 10px) 0 100% / 100% 5px no-repeat; }
+  & > .rostrum-scrollbar-thumb { background: var(--rostrum-glow); transition: background .14s linear, box-shadow .14s linear; }
+  &[data-axis="y"] > .rostrum-scrollbar-thumb { right: 0; width: 5px; top: var(--from); height: var(--thumb); }
+  &[data-axis="x"] > .rostrum-scrollbar-thumb { bottom: 0; height: 5px; left: var(--from); width: var(--thumb); }
+  &:is([data-near], [data-held]) > .rostrum-scrollbar-thumb { background: var(--rostrum-ink); box-shadow: 0 0 6px color-mix(in oklch, var(--rostrum-glow) 80%, transparent); }
+}
+
+/* quiet, a word added to any look: the bar shows only under the pointer, in the hand and while its box moves */
+.rostrum-scrollbar[data-quiet] { opacity: 0; transition: opacity .3s linear; }
+.rostrum-scrollbar[data-quiet]:is([data-near], [data-held], [data-moving]) { opacity: 1; transition-duration: .12s; }
+@media (prefers-reduced-motion: reduce) { .rostrum-scrollbar, .rostrum-scrollbar * , .rostrum-scrollbar *::before, .rostrum-scrollbar *::after { transition: none !important; } }
 
 /* A pager from pager.js: the field of the count, the arrows, the field of the page and the count of pages on one middle line */
 :where(.rostrum-pager) { display: inline-flex; align-items: center; gap: 26px; font: 400 .75rem/1 var(--rostrum-mono); color: var(--rostrum-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -566,8 +973,9 @@ tr.rostrum-unfold-row[hidden] { display: table-row; visibility: collapse; }
 :where(.rostrum-picture)::before { content: ""; position: absolute; left: -4px; top: 0; bottom: 27px; width: 2px; background: var(--rostrum-picture-mark, transparent); box-shadow: 0 0 8px var(--rostrum-picture-mark, transparent); }
 :where(.rostrum-picture.rostrum-picked img) { outline: 2px solid var(--rostrum-ink); outline-offset: -2px; }
 :where(.rostrum-picture.rostrum-faded img) { opacity: .36; }
-:where(.rostrum-picture-enlarge) { all: unset; position: absolute; right: 5px; top: 5px; display: grid; place-items: center; width: 24px; height: 24px; cursor: zoom-in; color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); backdrop-filter: blur(6px); opacity: 0; transition: opacity .14s ease-out; }
-:where(.rostrum-picture:hover .rostrum-picture-enlarge, .rostrum-picture-enlarge:focus-visible) { opacity: 1; }
+:where(.rostrum-picture-enlarge) { all: unset; position: absolute; right: 5px; top: 5px; display: grid; place-items: center; width: 24px; height: 24px; cursor: zoom-in; color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); opacity: 0; transition: opacity .14s ease-out, backdrop-filter 0s .14s; }
+/* the blur is only on a button that is seen, an unseen one would still give the browser a layer to carry with the camera */
+:where(.rostrum-picture:hover .rostrum-picture-enlarge, .rostrum-picture-enlarge:focus-visible) { opacity: 1; backdrop-filter: blur(6px); transition-delay: 0s; }
 :where(.rostrum-picture-enlarge:hover) { box-shadow: inset 0 0 0 1px var(--rostrum-ink), var(--rostrum-line-glow); }
 :where(.rostrum-picture-shares) { display: flex; height: 8px; margin-top: 2px; }
 :where(.rostrum-picture-shares i) { height: 100%; }
@@ -586,14 +994,19 @@ tr.rostrum-unfold-row[hidden] { display: table-row; visibility: collapse; }
 :where(.rostrum-gallery-foot) { display: flex; justify-content: flex-end; margin-top: 16px; font: 400 .75rem/1.3 var(--rostrum-mono); color: var(--rostrum-mut); font-variant-numeric: tabular-nums; }
 /* a span from controls.js, one strip lit between its two bounds with a value at each end */
 :where(.rostrum-span) { --from: 0; --to: 1; width: 320px; }
-.rostrum-span .rostrum-scrubber-fill { inset: 0 auto 0 calc(var(--from) * 100%); width: calc((var(--to) - var(--from)) * 100%); transition: none;
-  background: color-mix(in oklch, var(--rostrum-glow) 16%, transparent); box-shadow: inset -1.5px 0 0 var(--rostrum-glow), inset 1.5px 0 0 var(--rostrum-glow), 0 0 14px -6px var(--rostrum-glow); }
-.rostrum-span .rostrum-scrubber-bar { transition: opacity .18s linear, transform .25s cubic-bezier(.3,1.5,.5,1); }
-.rostrum-span .rostrum-span-from.rostrum-scrubber-bar { left: calc(var(--from) * 100%); margin-left: 4px; }
-.rostrum-span .rostrum-span-to.rostrum-scrubber-bar { left: calc(var(--to) * 100%); }
-.rostrum-span .rostrum-span-from.rostrum-scrubber-value { right: auto; left: 9px; }
-.rostrum-span .rostrum-scrubber-label { left: 50%; translate: -50% -50%; }
 .rostrum-span > input[type="range"] { pointer-events: none; }
+.rostrum-span .rostrum-span-from.rostrum-scrubber-bar { left: calc(var(--from) * 100%); }
+.rostrum-span .rostrum-span-to.rostrum-scrubber-bar { left: calc(var(--to) * 100%); }
+.rostrum-span .rostrum-span-from.rostrum-scrubber-value { right: auto; left: 0; }
+.rostrum-span[data-rostrum-look] > .rostrum-scrubber-label { left: 50%; translate: -50% 0; }
+.rostrum-span[data-rostrum-look="meter"] > .rostrum-scrubber-fill {
+  -webkit-mask: var(--cells), linear-gradient(90deg, transparent calc(var(--from) * 100%), #000 0 calc(var(--to) * 100%), transparent 0); -webkit-mask-composite: source-in;
+  mask: var(--cells), linear-gradient(90deg, transparent calc(var(--from) * 100%), #000 0 calc(var(--to) * 100%), transparent 0); mask-composite: intersect; }
+.rostrum-span[data-rostrum-look="strip"] > .rostrum-scrubber-fill { inset: 0 auto 0 calc(var(--from) * 100%); width: calc((var(--to) - var(--from)) * 100%); transition: none;
+  background: color-mix(in oklch, var(--rostrum-glow) 16%, transparent); box-shadow: inset -1.5px 0 0 var(--rostrum-glow), inset 1.5px 0 0 var(--rostrum-glow), 0 0 14px -6px var(--rostrum-glow); }
+.rostrum-span[data-rostrum-look="strip"] > .rostrum-span-from.rostrum-scrubber-bar { margin-left: 4px; }
+.rostrum-span[data-rostrum-look="strip"] > .rostrum-span-from.rostrum-scrubber-value { left: 9px; }
+.rostrum-span[data-rostrum-look="strip"] > .rostrum-scrubber-label { translate: -50% -50%; }
 /* what is picked is counted on the bar */
 :where(.rostrum-gallery-picks b) { font: 500 .875rem/1 var(--rostrum-mono); color: var(--rostrum-ink); }
 /* the box of a picture: faint at rest, clear under the pointer, filled when the picture is picked */
@@ -620,24 +1033,144 @@ tr.rostrum-unfold-row[hidden] { display: table-row; visibility: collapse; }
 :where(.rostrum-gallery-rows .rostrum-picture)::before { left: 0; top: 5px; bottom: 5px; }
 :where(.rostrum-gallery-rows .rostrum-picture img) { width: 64px; }
 :where(.rostrum-gallery-rows .rostrum-picture-pick) { left: 9px; top: 50%; translate: 0 -50%; }
-:where(.rostrum-gallery-rows .rostrum-picture-enlarge) { right: 9px; top: 50%; translate: 0 -50%; opacity: .5; }
+:where(.rostrum-gallery-rows .rostrum-picture-enlarge) { right: 9px; top: 50%; translate: 0 -50%; opacity: .5; backdrop-filter: blur(6px); }
 :where(.rostrum-gallery-rows .rostrum-picture-name) { display: block; order: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 .75rem/1.3 var(--rostrum-mono); color: var(--rostrum-mut); }
 :where(.rostrum-gallery-rows .rostrum-picture figcaption) { display: contents; }
 :where(.rostrum-gallery-rows .rostrum-picture figcaption b) { order: 2; font-size: .75rem; }
 :where(.rostrum-gallery-rows .rostrum-picture-shares) { order: 3; height: 8px; margin: 0; }
 :where(.rostrum-gallery-rows .rostrum-picture figcaption span) { order: 4; text-align: right; font-size: .75rem; }
-/* looks of a button, chosen apart from what the button does: the lines of the menu button of an object, or a small plate */
-:where(.rostrum-button) { all: unset; box-sizing: border-box; cursor: pointer; }
-:where(.rostrum-button[data-rostrum-look="notch"]) { width: 18px; height: 24px; background: repeating-linear-gradient(to bottom, var(--rostrum-glow) 0 1px, transparent 1px 5px) center / 6px 16px no-repeat; }
-:where(.rostrum-button[data-rostrum-look="notch"]:is(:hover, [aria-expanded="true"])) { background: repeating-linear-gradient(to bottom, var(--rostrum-ink) 0 1px, transparent 1px 5px) center / 8px 16px no-repeat; filter: drop-shadow(0 0 5px color-mix(in oklch, var(--rostrum-glow) 90%, transparent)); }
-:where(.rostrum-button[data-rostrum-look="plate"]) { display: inline-grid; place-items: center; min-width: 24px; height: 24px; color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); }
-:where(.rostrum-button[data-rostrum-look="plate"]:is(:hover, [aria-expanded="true"])) { box-shadow: inset 0 0 0 1px var(--rostrum-ink), var(--rostrum-line-glow); }
-:where(.rostrum-button:focus-visible) { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+/* Buttons. The look is chosen apart from what the button does, with data-rostrum-look:
+   key is the main action, a key of glass lit from its upper edge; marks a lesser action standing in four corner marks;
+   line a quiet action, a word that gets a line of light; notch and plate are small buttons for an icon
+   data-rostrum-tone="danger" turns them red, data-rostrum-size="small" makes them lower,
+   aria-pressed="true" keeps a latching button lit and aria-busy="true" runs a light under it while it works */
+:where(.rostrum-button) { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.rostrum-button:focus-visible { outline: 1.5px solid var(--rostrum-ink); outline-offset: 2px; }
+.rostrum-button:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
+.rostrum-button:is([data-rostrum-look="key"], [data-rostrum-look="marks"], [data-rostrum-look="line"]) {
+  --tone: var(--rostrum-glow); position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: var(--rostrum-control-h); opacity: 1;
+  white-space: nowrap; vertical-align: middle; user-select: none; color: var(--rostrum-ink); font: 350 .8125rem/1 var(--rostrum-font); letter-spacing: .02em;
+  text-transform: none; text-align: center; text-indent: 0; word-spacing: normal;
+  transition: background .14s linear, --rostrum-marks .16s cubic-bezier(.2,.8,.2,1), box-shadow .14s linear, color .12s linear, text-shadow .14s linear; }
+.rostrum-button[data-rostrum-tone="danger"] { --tone: var(--rostrum-wrong); color: var(--rostrum-wrong); }
+.rostrum-button[data-rostrum-size="small"] { height: 24px; font-size: .75rem; }
+/* a pressed key or marks lowers its words by a pixel through its padding, the button itself stays in place:
+   a button moved by translate gets a layer of its own and the page around it is drawn anew, turned shapes nearby shake by a subpixel */
+.rostrum-button:is([data-rostrum-look="key"], [data-rostrum-look="marks"]):active:not(:disabled, [aria-disabled="true"]) { padding-top: 2px; }
+.rostrum-button:is([data-rostrum-look="key"], [data-rostrum-look="marks"], [data-rostrum-look="line"]):is(:disabled, [aria-disabled="true"]) { opacity: .42; text-shadow: none; }
+
+.rostrum-button[data-rostrum-look="key"] { padding: 0 18px; text-shadow: var(--rostrum-label-glow);
+  background: linear-gradient(180deg, color-mix(in oklch, var(--tone) 17%, transparent), color-mix(in oklch, var(--tone) 5%, transparent));
+  box-shadow: inset 0 1.5px 0 var(--tone), inset 0 0 0 1px color-mix(in oklch, var(--tone) 13%, transparent), 0 0 16px -7px var(--tone); }
+.rostrum-button[data-rostrum-look="key"]:is(:hover, :focus-visible, [aria-pressed="true"]):not(:disabled, [aria-disabled="true"]) {
+  background: linear-gradient(180deg, color-mix(in oklch, var(--tone) 32%, transparent), color-mix(in oklch, var(--tone) 11%, transparent));
+  box-shadow: inset 0 1.5px 0 var(--rostrum-ink), inset 0 0 0 1px color-mix(in oklch, var(--tone) 32%, transparent), 0 0 20px -5px var(--tone);
+  text-shadow: 0 0 12px color-mix(in oklch, var(--tone) 90%, transparent); }
+.rostrum-button[data-rostrum-look="key"]:active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in oklch, var(--tone) 36%, transparent);
+  box-shadow: inset 0 1.5px 0 var(--tone), inset 0 0 0 1px color-mix(in oklch, var(--tone) 34%, transparent); }
+.rostrum-button[data-rostrum-look="key"]:is(:disabled, [aria-disabled="true"]) { background: none;
+  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--tone) 22%, transparent), inset 0 0 0 1px color-mix(in oklch, var(--tone) 8%, transparent); }
+
+/* each edge of marks is one line with a gap in its middle that closes under the pointer: two halves meeting there would overlap,
+   and on a screen at 150% a line of 1px is a pixel and a half, so its soft half would be drawn twice and the middle would look thicker */
+@property --rostrum-marks { syntax: '<length-percentage>'; inherits: false; initial-value: 7px; }
+.rostrum-button[data-rostrum-look="marks"] { --c: var(--rostrum-hair-strong); --rostrum-marks: 7px; --body: transparent; padding: 0 13px; letter-spacing: .01em;
+  background:
+    linear-gradient(90deg, var(--c) var(--rostrum-marks), transparent 0 calc(100% - var(--rostrum-marks)), var(--c) 0) 0 0 / 100% 1px,
+    linear-gradient(90deg, var(--c) var(--rostrum-marks), transparent 0 calc(100% - var(--rostrum-marks)), var(--c) 0) 0 100% / 100% 1px,
+    linear-gradient(180deg, var(--c) var(--rostrum-marks), transparent 0 calc(100% - var(--rostrum-marks)), var(--c) 0) 0 0 / 1px 100%,
+    linear-gradient(180deg, var(--c) var(--rostrum-marks), transparent 0 calc(100% - var(--rostrum-marks)), var(--c) 0) 100% 0 / 1px 100%, var(--body);
+  background-repeat: no-repeat; }
+.rostrum-button[data-rostrum-look="marks"][data-rostrum-tone="danger"] { --c: color-mix(in oklch, var(--tone) 70%, transparent); }
+/* under the pointer the marks run out into a whole frame and the body takes a little light, a latched button keeps the frame in its own colour */
+.rostrum-button[data-rostrum-look="marks"]:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) {
+  --c: var(--rostrum-ink); --rostrum-marks: 50%; --body: color-mix(in oklch, var(--tone) 7%, transparent); outline: 0; text-shadow: 0 0 10px color-mix(in oklch, var(--tone) 70%, transparent); }
+.rostrum-button[data-rostrum-look="marks"][aria-pressed="true"] { --c: var(--tone); --rostrum-marks: 50%; --body: color-mix(in oklch, var(--tone) 16%, transparent);
+  box-shadow: 0 0 14px -6px var(--tone); text-shadow: var(--rostrum-label-glow); }
+.rostrum-button[data-rostrum-look="marks"]:active:not(:disabled, [aria-disabled="true"]) { --body: color-mix(in oklch, var(--tone) 20%, transparent); }
+.rostrum-button[data-rostrum-look="marks"]:is(:disabled, [aria-disabled="true"]) { --c: var(--rostrum-hair); --rostrum-marks: 7px; --body: transparent; }
+/* the marks of two actions side by side must not read as one figure */
+.rostrum-button[data-rostrum-look="marks"] + .rostrum-button[data-rostrum-look="marks"] { margin-left: 8px; }
+
+/* line: a quiet action, a word on an edge of light, like a row of the rule menu. At rest a short hairline stands before the word;
+   under the pointer it rises to the height of the word and lights; a latched button, or one whose list is open, also casts its light
+   under the word. All of it is the background of the button, nothing is drawn round it (an inset shadow on a button that stands
+   between pixels leaves a hairline down each side) and nothing moves */
+@property --rostrum-line-bar { syntax: '<color>'; inherits: false; initial-value: transparent; }
+@property --rostrum-line-leak { syntax: '<color>'; inherits: false; initial-value: transparent; }
+@property --rostrum-line-rise { syntax: '<length>'; inherits: false; initial-value: 8px; }
+.rostrum-button[data-rostrum-look="line"] { --rostrum-line-bar: var(--rostrum-hair-strong); --rostrum-line-leak: transparent; --rostrum-line-rise: 8px; --rostrum-line-width: 1px;
+  height: auto; padding: 4px 9px 4px 11px; color: var(--rostrum-mut);
+  background: linear-gradient(var(--rostrum-line-bar), var(--rostrum-line-bar)) 0 50% / var(--rostrum-line-width) var(--rostrum-line-rise) no-repeat,
+    linear-gradient(90deg, var(--rostrum-line-leak), transparent 85%) 0 0 / 100% 100% no-repeat;
+  transition: --rostrum-line-bar .16s linear, --rostrum-line-leak .22s linear, --rostrum-line-rise .22s cubic-bezier(.2,.8,.2,1), color .14s linear, text-shadow .14s linear; }
+.rostrum-button[data-rostrum-look="line"][data-rostrum-size="small"] { --rostrum-line-rise: 6px; padding: 3px 7px 3px 9px; }
+.rostrum-button[data-rostrum-look="line"][data-rostrum-tone="danger"] { color: color-mix(in oklch, var(--rostrum-wrong) 80%, var(--rostrum-mut)); }
+.rostrum-button[data-rostrum-look="line"]:is(:hover, :focus-visible, [aria-pressed="true"]):not(:disabled, [aria-disabled="true"]) { outline: 0; color: var(--rostrum-ink);
+  --rostrum-line-bar: var(--tone); --rostrum-line-rise: 1.15em; --rostrum-line-width: 2px; text-shadow: 0 0 12px color-mix(in oklch, var(--tone) 70%, transparent); }
+.rostrum-button[data-rostrum-look="line"][aria-pressed="true"]:not(:disabled, [aria-disabled="true"]) { --rostrum-line-leak: color-mix(in oklch, var(--tone) 15%, transparent); text-shadow: var(--rostrum-label-glow); }
+.rostrum-button[data-rostrum-look="line"]:active:not(:disabled, [aria-disabled="true"]) { --rostrum-line-bar: var(--rostrum-ink); }
+.rostrum-button[data-rostrum-look="line"][data-rostrum-tone="danger"]:is(:hover, :focus-visible, [aria-pressed="true"], [data-rostrum-open]):not(:disabled, [aria-disabled="true"]) {
+  color: color-mix(in oklch, var(--rostrum-wrong) 80%, var(--rostrum-ink)); }
+
+.rostrum-button[aria-busy="true"] { overflow: hidden; cursor: progress; }
+/* the light runs as a picture inside a still line, a moving element would get a layer of its own and shake turned shapes nearby
+   --rostrum-busy-period on a button, or on the page for all of them, is how long the light takes to cross the button */
+.rostrum-button[aria-busy="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--rostrum-ink), transparent) 0 0 / 34% 100% no-repeat;
+  animation: rostrum-busy var(--rostrum-busy-period, 2.2s) cubic-bezier(.4,0,.6,1) infinite; }
+@keyframes rostrum-busy { from { background-position: -52% 0; } to { background-position: 155% 0; } }
+
+.rostrum-button[data-rostrum-look="notch"] { width: 18px; height: 24px; background: repeating-linear-gradient(to bottom, var(--rostrum-glow) 0 1px, transparent 1px 5px) center / 6px 16px no-repeat; }
+.rostrum-button[data-rostrum-look="notch"]:is(:hover, [aria-expanded="true"]) { background: repeating-linear-gradient(to bottom, var(--rostrum-ink) 0 1px, transparent 1px 5px) center / 8px 16px no-repeat; filter: drop-shadow(0 0 5px color-mix(in oklch, var(--rostrum-glow) 90%, transparent)); }
+.rostrum-button[data-rostrum-look="plate"] { display: inline-grid; place-items: center; min-width: 24px; height: 24px; color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-deep) 62%, transparent); box-shadow: inset 0 0 0 1px var(--rostrum-hair-strong); }
+.rostrum-button[data-rostrum-look="plate"]:is(:hover, [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px var(--rostrum-ink), var(--rostrum-line-glow); }
+/* the button of an open dropdown stays lit while the list is open, and its edge toward the list glows as if the list came out of it
+   popup.js says where the list stands in data-rostrum-open, these rules come last so the pointer over the button does not put them out */
+.rostrum-button[data-rostrum-open] { --edge: inset 0 -2px 0 var(--tone, var(--rostrum-glow)), 0 9px 14px -10px var(--tone, var(--rostrum-glow)); }
+.rostrum-button[data-rostrum-open="above"] { --edge: inset 0 2px 0 var(--tone, var(--rostrum-glow)), 0 -9px 14px -10px var(--tone, var(--rostrum-glow)); }
+.rostrum-button[data-rostrum-look="key"][data-rostrum-open]:not(:disabled, [aria-disabled="true"]) {
+  background: linear-gradient(180deg, color-mix(in oklch, var(--tone) 30%, transparent), color-mix(in oklch, var(--tone) 12%, transparent));
+  box-shadow: var(--edge), inset 0 0 0 1px color-mix(in oklch, var(--tone) 34%, transparent); text-shadow: 0 0 12px color-mix(in oklch, var(--tone) 90%, transparent); }
+.rostrum-button[data-rostrum-look="marks"][data-rostrum-open]:not(:disabled, [aria-disabled="true"]) {
+  --c: var(--tone); --rostrum-marks: 50%; --body: color-mix(in oklch, var(--tone) 13%, transparent); box-shadow: var(--edge); text-shadow: var(--rostrum-label-glow); }
+.rostrum-button[data-rostrum-look="line"][data-rostrum-open]:not(:disabled, [aria-disabled="true"]) { color: var(--rostrum-ink);
+  --rostrum-line-bar: var(--tone); --rostrum-line-rise: 1.15em; --rostrum-line-width: 2px; --rostrum-line-leak: color-mix(in oklch, var(--tone) 15%, transparent);
+  text-shadow: var(--rostrum-label-glow); }
+.rostrum-button[data-rostrum-look="plate"][data-rostrum-open]:not(:disabled, [aria-disabled="true"]) {
+  background: color-mix(in oklch, var(--rostrum-glow) 16%, color-mix(in oklch, var(--rostrum-deep) 62%, transparent)); box-shadow: inset 0 0 0 1px var(--rostrum-ink), var(--edge); }
+@media (prefers-reduced-motion: reduce) { .rostrum-button { transition: none !important; } .rostrum-button[aria-busy="true"]::after { animation: none; background-position: 50% 0; } }
+@media (forced-colors: active) { .rostrum-button:is([data-rostrum-look="marks"], [data-rostrum-look="key"]) { border: 1px solid ButtonText; } .rostrum-button[aria-pressed="true"] { outline: 2px solid Highlight; } }
 /* a menu from menu.js: rows of words on the focus of the table, with no ground of its own */
 :where(.rostrum-menu) { position: fixed; z-index: 96; display: grid; min-width: 190px; padding: 8px 0 6px; color: var(--rostrum-ink); font: 400 .8125rem/1.3 var(--rostrum-font); }
 :where(.rostrum-menu-head) { padding: 0 12px 8px; font: 400 .6875rem/1.4 var(--rostrum-mono); text-transform: uppercase; color: var(--rostrum-mut); }
 :where(.rostrum-menu button) { all: unset; box-sizing: border-box; height: 30px; padding: 0 12px; line-height: 30px; cursor: pointer; white-space: nowrap; color: var(--rostrum-menu-mark, var(--rostrum-ink)); }
 :where(.rostrum-menu button:is(:hover, :focus-visible)) { text-shadow: var(--rostrum-label-glow), 0 0 12px color-mix(in oklch, var(--rostrum-menu-mark, var(--rostrum-glow)) 90%, transparent); }
+/* looks of a menu, from the look of openMenu: brackets stand in the corners of a select and open out of the button;
+   rule hangs the rows on a hairline at the left, the row under the pointer lights its part of the line */
+.rostrum-menu[data-rostrum-look="brackets"] { padding: 6px 0; }
+.rostrum-menu[data-rostrum-look="brackets"] .rostrum-menu-head { padding: 2px 12px 8px; }
+.rostrum-menu[data-rostrum-look="brackets"] button + button { background: linear-gradient(var(--rostrum-hair), var(--rostrum-hair)) 12px 0 / calc(100% - 24px) 1px no-repeat; }
+.rostrum-menu[data-rostrum-look="rule"] { padding: 4px 0; }
+.rostrum-menu[data-rostrum-look="rule"] .rostrum-menu-head { padding: 0 16px 8px; }
+/* the row under the pointer lights its part of the hairline, a picture that grows from its middle, nothing moves by transform */
+.rostrum-menu[data-rostrum-look="rule"] button { padding: 0 16px; background: linear-gradient(var(--rostrum-menu-mark, var(--rostrum-ink)), var(--rostrum-menu-mark, var(--rostrum-ink))) 0 50% / 2px 0 no-repeat;
+  transition: background-size .16s cubic-bezier(.2,.8,.2,1); }
+.rostrum-menu[data-rostrum-look="rule"] button:is(:hover, :focus-visible) { background-size: 2px calc(100% - 12px); }
+/* a dialog from dialog.js, a question or a message in the middle of the frame: a slide of dark glass lifted towards the camera,
+   the table falls out of focus behind it. class rostrum-dialog gives the same look to a dialog of the page,
+   data-rostrum-tone="danger" turns its title red */
+:where(.rostrum-dialog) { box-sizing: border-box; width: min(540px, calc(100vw - 48px)); max-height: min(72vh, 680px); padding: 30px 34px 26px; border: 0; overflow: hidden; overscroll-behavior: contain;
+  color: var(--rostrum-ink); background: color-mix(in oklch, var(--rostrum-body) 84%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: 0 0 0 1px var(--rostrum-hair-strong), inset 0 1px 0 oklch(100% 0 0 / 0.16), var(--rostrum-line-glow), 0 26px 60px -18px oklch(2% 0.003 250 / 0.8);
+  font: 350 1.0625rem/1.45 var(--rostrum-font); }
+.rostrum-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+:where(.rostrum-dialog)::backdrop { background: oklch(6% 0.006 245 / 0.5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+:where(.rostrum-dialog-head) { margin: 0 0 14px; font: 400 .75rem/1.3 var(--rostrum-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--rostrum-mut); }
+.rostrum-dialog[data-rostrum-tone="danger"] .rostrum-dialog-head { color: var(--rostrum-wrong); }
+:where(.rostrum-dialog-text) { min-height: 0; margin: 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+:where(.rostrum-dialog-acts) { display: flex; justify-content: flex-end; gap: 16px; margin-top: 28px; }
+@media (forced-colors: active) { .rostrum-dialog { border: 1px solid CanvasText; } }
 /* the menu button of a picture and the stamp of what was done to it */
 :where(.rostrum-picture-more) { position: absolute; right: 34px; top: 5px; opacity: 0; transition: opacity .14s ease-out; }
 :where(.rostrum-picture:hover .rostrum-picture-more, .rostrum-picture-more:is(:focus-visible, [aria-expanded="true"])) { opacity: 1; }

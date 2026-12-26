@@ -60,7 +60,7 @@ export class Arrangement {
   }
 
   takeShot(name, id, extra = {}) {
-    this.store.set(`rostrumShots.${this.surface}`, [{id, name, ...this.picture(), ...extra}, ...this.shots]);
+    return this.store.set(`rostrumShots.${this.surface}`, [{id, name, ...this.picture(), ...extra}, ...this.shots]);
   }
 
   renameShot(id, name) {

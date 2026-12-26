@@ -347,10 +347,11 @@ export function unfold(row, card, {onClose = null} = {}) {
     const box = scrollerOf(holder), lag = unseen();
     stop();
     if (box && lag) box.scrollTop -= lag;
-    const still = placesIn(holder);
+    // the card may have been filled after it opened, so the room it leaves is measured now
+    const still = placesIn(holder), left = Math.max(0, still.height - before.height);
     // a box scrolled to its end has to come back by what the card leaves, with the card and not in one jump when it is gone
-    const over = box ? Math.max(0, box.scrollTop - (box.scrollHeight - shift - box.clientHeight)) : 0;
-    const shrinks = cut(closedNow, shift, keep);
+    const over = box ? Math.max(0, box.scrollTop - (box.scrollHeight - left - box.clientHeight)) : 0;
+    const shrinks = cut(closedNow, left, keep);
     glide(holder, box, -over, (el, from, to) => moves.push(lift(el, from, to, CLOSE_MS, true)));
     returned = new Set();
     for (const [name, to] of still.places) {

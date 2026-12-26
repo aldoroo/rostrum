@@ -2,10 +2,10 @@
    A plain script with no imports, the page passes text already escaped */
 (root => {
   // a page sets its own names here before it draws
-  const names = {grid: '--rostrum-hair', cross: 'rostrum-chart-cross', legend: 'rostrum-chart-legend', tip: 'rostrum-tip', prism: 'rostrum-chart-prism', column: 'rostrum-chart-column', columnEdge: 'rostrum-chart-column-edge', font: '10px sans-serif'};
+  const names = {grid: '--rostrum-hair', cross: 'rostrum-chart-cross', legend: 'rostrum-chart-legend', tip: 'rostrum-tip', prism: 'rostrum-chart-prism', column: 'rostrum-chart-column', columnEdge: 'rostrum-chart-column-edge', sight: 'rostrum-chart-sight', font: '10px sans-serif'};
   const colours = new Map(), reported = new Set();
   const NO_COLOUR = '#888';
-  // копія wallClock з util.js, бо цей скрипт без імпортів
+  // a copy of wallClock from util.js, this script has no imports
   const wallClock = (date = new Date()) => {
     const pad = n => String(n).padStart(2, '0'), offset = -date.getTimezoneOffset(), abs = Math.abs(offset);
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${offset >= 0 ? '+' : '-'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
@@ -29,14 +29,26 @@
   /* width to draw at, a hidden chart gets a usual width and is drawn again when shown */
   const widthOf = (el, least = 360, usual = 900) => Math.max(least, Math.floor(el.clientWidth || el.parentElement.clientWidth || usual));
 
+  const MAX_TICKS = 100000;
   const evenTicks = (lo, hi, parts) => {
+    if (![lo, hi, hi - lo].every(Number.isFinite) || !Number.isInteger(parts) || parts <= 0 || parts >= MAX_TICKS) {
+      throw new RangeError(`Invalid chart range ${lo} to ${hi} with ${parts} divisions (limit ${MAX_TICKS} ticks)`);
+    }
     const span = (hi - lo) || 1;
-    return Array.from({length: parts + 1}, (_, g) => lo + span * g / parts);
+    return Array.from({length: parts + 1}, (_, g) => lo + span * (g / parts));
   };
 
   const stepTicks = ({lo, hi, step}) => {
+    const count = Math.floor((hi - lo) / step + 1e-6) + 1;
+    if (![lo, hi, step].every(Number.isFinite) || step <= 0 || !Number.isFinite(count) || count > MAX_TICKS || lo + step === lo) {
+      throw new RangeError(`Invalid chart range ${lo} to ${hi} with step ${step} (limit ${MAX_TICKS} ticks)`);
+    }
     const ticks = [];
-    for (let v = lo; v <= hi + step * 1e-6; v += step) ticks.push(v);
+    for (let i = 0; i < count; i++) {
+      const v = lo + step * i;
+      if (!Number.isFinite(v) || (i && v <= ticks[i - 1])) throw new RangeError(`Chart step ${step} cannot advance at ${ticks[i - 1]}`);
+      ticks.push(v);
+    }
     return ticks;
   };
 
@@ -133,6 +145,47 @@
     }
   };
 
+  /* a sight over a mark of the canvas: four diagonal strokes and a thin ring between them, the middle is free,
+     so the colour and the shape of the mark stay in view. r is the radius of the mark, the sight stands outside it */
+  // strokes from the centre along the diagonals and a ring between their ends, all in terms of the radius of the mark
+  const sightOf = r => {
+    const k = Math.SQRT1_2, inner = (r + 1.5) * k, outer = (r + 6.5) * k;
+    return {ring: r + 3.5, reach: r + 6.5, ticks: [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([dx, dy]) => [dx * inner, dy * inner, dx * outer, dy * outer])};
+  };
+  // the ring is thinner and dimmer than the strokes, so it does not read as a coloured outline
+  const SIGHT_RING_ALPHA = 0.6, SIGHT_RING_WIDTH = 0.75;
+  /** @param {*} c @param {number} x @param {number} y @param {number} r @param {{color?: string, width?: number, ring?: boolean}} [look] */
+  const paintSight = (c, x, y, r, {color, width = 1.3, ring = true} = {}) => {
+    const sight = sightOf(r);
+    c.save();
+    c.strokeStyle = token(color);
+    c.lineWidth = width;
+    c.lineCap = 'round';
+    c.beginPath();
+    for (const [x1, y1, x2, y2] of sight.ticks) {
+      c.moveTo(x + x1, y + y1);
+      c.lineTo(x + x2, y + y2);
+    }
+    c.stroke();
+    if (ring) {
+      c.globalAlpha *= SIGHT_RING_ALPHA;
+      c.lineWidth = width * SIGHT_RING_WIDTH;
+      c.beginPath();
+      c.arc(x, y, sight.ring, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.restore();
+  };
+  /* the same sight as svg markup for a legend, size is the side of the icon in pixels, the lines keep their thickness */
+  /** @param {{size?: number, color?: string, width?: number, ring?: boolean, r?: number}} [look] */
+  const sightMarkup = ({size = 14, color, width = 1.3, ring = true, r = 3} = {}) => {
+    const sight = sightOf(r), half = sight.reach + width, n = v => (+v).toFixed(2), keep = 'vector-effect="non-scaling-stroke"';
+    const ticks = sight.ticks.map(([x1, y1, x2, y2]) => `<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" ${keep}/>`).join('');
+    const round = ring ? `<circle r="${n(sight.ring)}" stroke-width="${n(width * SIGHT_RING_WIDTH)}" stroke-opacity="${SIGHT_RING_ALPHA}" ${keep}/>` : '';
+    return `<svg class="${names.sight}" width="${size}" height="${size}" viewBox="${n(-half)} ${n(-half)} ${n(2 * half)} ${n(2 * half)}" fill="none" ` +
+      `stroke="${color}" stroke-width="${width}" stroke-linecap="round" aria-hidden="true">${ticks}${round}</svg>`;
+  };
+
   /* nearest mark to a point, the earlier mark wins a tie */
   class HitGrid {
     constructor(hits, padding) {
@@ -198,6 +251,9 @@
       tip.style.display = 'none';
       if (cross) cross.setAttribute('visibility', 'hidden');
     };
+    // a tip the page keeps over redraws still holds the text of the old data
+    hide();
+    delete tip.dataset.at;
     svg.onmousemove = event => {
       const i = pick(event);
       if (onColumn) onColumn(i);
@@ -388,12 +444,12 @@
 
   const SWAP_SPRING = {stiffness: 200, damping: 17};
   // every next place along the chart starts this much later, so a change runs across it
-  const SWAP_STAGGER_MS = 30;
+  const SWAP_STAGGER_MS = 30, SWAP_WAVE_MS = 160, SWAP_LIMIT_MS = 950, SWAP_INTERVAL_MS = 1200;
   // past this many marks a change is shown at once, a frame of that many writes would take too long
   const SWAP_MOST = 1200;
   const MOVED = {rect: ['x', 'y', 'width', 'height'], circle: ['cx', 'cy'], line: ['x1', 'y1', 'x2', 'y2'], polyline: ['points'], path: ['d']};
   const NUMBER = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi;
-  const swaps = new WeakMap();
+  const swaps = new WeakMap(), changedAt = new WeakMap();
   const shapeOf = mark => {
     const read = {};
     for (const name of MOVED[mark.localName] || []) read[name] = mark.getAttribute(name) || '';
@@ -412,12 +468,16 @@
   /* Puts new markup into a chart, marks with the same data-m spring to their new place one after another
      A new mark grows from its foot or fades in, returns true when anything moves */
   const swap = (el, html, {stagger = SWAP_STAGGER_MS, spring = SWAP_SPRING} = {}) => {
+    const running = swaps.get(el), started = performance.now(), changed = changedAt.get(el);
+    if (running) running.stop();
+    if (running || (changed !== undefined && started - changed < SWAP_INTERVAL_MS) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      changedAt.set(el, started);
+      el.innerHTML = html;
+      return false;
+    }
     const before = new Map([...marksOf(el)].map(([key, mark]) => [key, shapeOf(mark)]));
-    const running = swaps.get(el);
-    if (running) cancelAnimationFrame(running.frame);
-    swaps.delete(el);
     el.innerHTML = html;
-    if (!before.size || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    if (!before.size) return false;
     const after = marksOf(el);
     if (after.size > SWAP_MOST) return false;
     const moving = [];
@@ -428,7 +488,8 @@
         // the upper edge of a new column comes with the light, its body grows from the foot
         if (mark.localName === 'rect' && !mark.dataset.m.endsWith('~')) from = {...to, y: String(Number(to.y) + Number(to.height)), height: '0'};
         else {
-          moving.push({mark, parts: [], fade: true, left: leftOf(to)});
+          const opacity = mark.getAttribute('opacity'), target = opacity?.endsWith('%') ? Number(opacity.slice(0, -1)) / 100 : Number(opacity ?? 1);
+          if (Number.isFinite(target)) moving.push({mark, parts: [], fade: true, opacity, target, left: leftOf(to)});
           continue;
         }
       }
@@ -442,22 +503,34 @@
       if (parts.length) moving.push({mark, parts, fade: false, left: leftOf(to)});
     }
     if (!moving.length) return false;
+    changedAt.set(el, started);
     const places = [...new Set(moving.map(item => Math.round(item.left)))].sort((p, q) => p - q), order = new Map(places.map((place, i) => [place, i]));
+    const delay = Math.min(stagger, SWAP_WAVE_MS / Math.max(1, places.length - 1));
     for (const item of moving) {
-      Object.assign(item, {at: 0, speed: 0, wait: order.get(Math.round(item.left)) * stagger / 1000, done: false});
+      Object.assign(item, {at: 0, speed: 0, wait: order.get(Math.round(item.left)) * delay, done: false});
       write(item, 0);
     }
-    const state = {frame: 0};
-    let last = performance.now();
+    const abort = new AbortController();
+    const state = {frame: 0, stop() {
+      cancelAnimationFrame(state.frame);
+      abort.abort();
+      swaps.delete(el);
+    }};
+    const finish = () => {
+      state.stop();
+      for (const item of moving) if (!item.done) write(item, 1);
+    };
+    for (const name of ['pointerover', 'mousemove', 'focusin']) el.addEventListener(name, finish, {capture: true, signal: abort.signal});
+    let last = started;
     const step = now => {
-      if (!el.isConnected || swaps.get(el) !== state) return;
-      const dt = Math.min((now - last) / 1000, 1 / 30);
+      if (swaps.get(el) !== state) return;
+      if (!el.isConnected || now - started >= SWAP_LIMIT_MS) return finish();
+      const dt = Math.max(0, Math.min((now - last) / 1000, 1 / 30));
       last = now;
       let left = 0;
       for (const item of moving) {
         if (item.done) continue;
-        if (item.wait > 0) {
-          item.wait -= dt;
+        if (now - started < item.wait) {
           left++;
           continue;
         }
@@ -470,7 +543,7 @@
         if (!item.done) left++;
       }
       if (left) state.frame = requestAnimationFrame(step);
-      else swaps.delete(el);
+      else state.stop();
     };
     swaps.set(el, state);
     state.frame = requestAnimationFrame(step);
@@ -479,8 +552,9 @@
 
   function write(item, at) {
     if (item.fade) {
-      if (at >= 1) item.mark.removeAttribute('opacity');
-      else item.mark.setAttribute('opacity', Math.max(0, Math.min(1, at)).toFixed(3));
+      if (at < 1) item.mark.setAttribute('opacity', (item.target * Math.max(0, at)).toFixed(3));
+      else if (item.opacity === null) item.mark.removeAttribute('opacity');
+      else item.mark.setAttribute('opacity', item.opacity);
       return;
     }
     for (const part of item.parts) {
@@ -504,5 +578,5 @@
     return tip;
   };
 
-  root.ChartCore = {names, token, widthOf, evenTicks, stepTicks, frame, legend, canvasOf, paintAxes, paintLevels, HitGrid, unitsOf, tipText, bandHover, markHover, prism, newTip, column, box, swap};
+  root.ChartCore = {names, token, widthOf, evenTicks, stepTicks, frame, legend, canvasOf, paintAxes, paintLevels, paintSight, sightMarkup, HitGrid, unitsOf, tipText, bandHover, markHover, prism, newTip, column, box, swap};
 })(globalThis);

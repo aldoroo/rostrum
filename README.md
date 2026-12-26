@@ -24,6 +24,8 @@ The name comes from the rostrum camera, a film camera mounted above a table to s
 ### Objects
 
 - Every object has a menu: move, resize, scale, pin to the viewport, copy to the workbench, reset.
+- An object moved by hand stays where it was put, and the table never moves other objects out of its way: an object nobody moved keeps its place, even when one is put down over it. An object partly covered keeps its menu, the menu button comes up over the neighbour at the covered rim.
+- A height set by a visitor grows with the object's content. If the content outside its scrollable area gets taller later, for example a new heading or another row of readings, the object gets taller by the same amount, so nothing ends up hidden behind a scrollbar. Rows added inside the scrollable area still scroll.
 - Layouts are saved in the browser, and visitors can save and restore named snapshots. Narrow screens get a layout of their own.
 - The workbench is a scratch tab for collecting copies of objects from other tabs. The copies stay live.
 
@@ -41,21 +43,24 @@ The name comes from the rostrum camera, a film camera mounted above a table to s
 - Proportion bars, in a compact form for table cells and a full form with labels.
 - Toggle filters with counts, an autocomplete field for exact values, and a text filter bar with saved presets.
 
-### Form controls
+### Buttons and form controls
 
 Rostrum restyles your native inputs and leaves them in the DOM, so their values, events and accessibility keep working.
 
-- Range inputs become glass sliders, including a dual-handle range.
-- Toggle switches with a spring-animated knob.
-- Dropdowns with built-in search for long lists. Multi-selects get Select all, Clear and Invert.
-- A segmented control that can remember the last choice.
-- A dropdown menu for buttons.
+- Buttons in three looks: `key` for the main action (lit glass), `marks` for secondary actions (corner brackets that close into a frame on hover) and `line` for quiet text actions (a word with a short hairline before it that rises and lights on hover; a latched one also casts light under the word). Each has a danger tone, a small size, a latched state (`aria-pressed`) and a busy state (`aria-busy`), whose light takes `--rostrum-busy-period` (2.2s by default) to cross the button.
+- Toggle switches in nine looks: a sliding `track`, an indicator `lamp`, a `check` box, a five-bar `bars` cell, a cursor on a `rail`, a `dial` with a needle, an ON/OFF `readout`, a `beacon` in a sight and a `core` of light between brackets.
+- Range inputs become sliders. The default look, `lens`, is a ruler with a lens that rides on the value and spreads the marks and numbers under it, so you can read the values next to it. `shape` lays the slider over the distribution of the data it filters: give it counts of equal bins in `data-rostrum-shape`, and it lights and counts what the cut keeps (above it, or below with `data-rostrum-keep="below"`) and previews another cut under the pointer. Its bars grow as the square root of the count, or as its logarithm with `data-rostrum-log`, for data such as model scores whose tail is thousands of times thinner than the peak. Give one bin for every step of the slider and the count is exact at every place it stops; bins finer than the pixels are joined into bars for drawing. `scale` is a plain ruler with the value right over its needle; `data-rostrum-numbers` writes the numbers of the scale under it and `data-rostrum-ticks` sets how many marks stand between the ends. `lens`, `shape` and `scale` with `data-rostrum-input` get a field where you type the number, as wide as the longest number of the slider. `meter` and `strip` are simpler looks. A dual-handle range takes the same looks; its lens sits on the handle you are moving or pointing at, and its shape counts what lies between the handles.
+- Dropdowns with built-in search for long lists. Multi-selects get Select all, Clear and Invert, and with `data-rostrum-join` a switch that says whether any picked choice is enough or every one must hold. Lists open out of their button and fold back into it when they close. While a list is open, the wheel over it scrolls only its rows: the page behind stays put, even when the rows have reached their end or the pointer rests on the search field.
+- A segmented control with a sliding indicator, as an underline, a glass plate or corner marks. It can remember the last choice.
+- A dropdown menu for buttons, as plain rows, in brackets or on a hairline. While it is open, its button stays lit and glows on the side the menu opened from. Bracketed lists open their frame first and then their rows, the way they close in reverse; lists on a hairline grow the hairline out of their button. A list that is still folding when another opens folds twice as fast under it.
+- Scrollbars that Rostrum draws over the browser's own scrollbar, which stays invisible and still handles dragging and clicks. Every box that scrolls on the table gets `fill` by default: a glass vessel the length of the box that fills with light as you scroll down; the light pours after the scroll and settles, and you can press, drag or turn the wheel on it to scroll. `capsule` is a vessel the size of a thumb that runs down the track and fills on its way. `gauge` marks each screen of content on the track, `beam` is a thin line of light that leaves a trail when you scroll fast, `rail` is a hairline track with a glass thumb and `ticks` a scale with a lit needle. Add `quiet` to any look (`data-rostrum-scroll="gauge quiet"`) to show the bar only under the pointer and while the box scrolls. `hair` keeps the browser's thin bar and `none` hides it. The browser's scrollbar keeps one width, so pointing at a box never shifts its content. Under a drawn bar Rostrum holds `scrollbar-width` and `scrollbar-color` of the box whatever the page set, since either makes Chromium draw its own bar under the drawn one. The table looks for such boxes only where something changed: an object laid out for the first time or changed in size, an element added or shown. A box that comes to scroll without either gets its bar when the pointer first comes over it. Boxes that fill with data later, such as a table loaded after the page opens, are best named in the `scrolls` selector of `controls`: they get their bar as soon as they or their object change, before the data come.
 - A date range picker with a calendar and time-of-day sliders.
 
 ### Charts
 
 - Helpers for hand-drawn SVG and canvas charts: scales, ticks, legends, axes, hit testing and tooltips.
 - Glass-style bars and box plots.
+- A sight that stands over a mark of a canvas chart, four diagonal ticks and a faint ring around a free centre, so the mark keeps its own shape and colour.
 - Animated transitions when the data changes.
 - SVG `<title>` elements become point labels.
 
@@ -64,6 +69,7 @@ Rostrum restyles your native inputs and leaves them in the DOM, so their values,
 - Menus and tooltips have no background panel. Rostrum blurs the content around their text instead.
 - Popups open with a short animation and their text is typed out. Both can be turned off in the settings.
 - Native `title` attributes are shown as styled tooltips.
+- Questions and messages open as a modal dialog in the middle of the frame. Escape or a click outside it cancels, and the table stays still while it is open.
 
 ### Loading
 
@@ -92,7 +98,7 @@ Browsers don't load ES modules from `file://`, so start any static server in thi
 python -m http.server 8090
 ```
 
-Then open `http://localhost:8090/demo/`.
+Then open `http://localhost:8090/demo/`. For a tour of every part in all its variants and states, each labelled with its name in the code, open `http://localhost:8090/demo/showcase.html`.
 
 ## Quick start with HTML only
 
@@ -178,9 +184,10 @@ Include `rostrum.css` on the page. Styling the title and the tab bar is up to yo
 | `collect()` | Call after adding or removing objects |
 | `settleSoon()` | Call after an object changes size so the layout can reflow |
 | `isLive(tab)` | Whether a tab is currently visible. Use it to pause live updates for hidden tabs |
-| `whenCalm()`, `turn()`, `later(key, work)` | Schedule heavy rendering so it doesn't drop frames while the camera is moving |
-| `holdDrawing(tab, loaded)` | Keep a tab hidden until its data has loaded, so it appears fully rendered |
-| `updating(target, loaded)` | Show a loading indicator on objects until the promise settles |
+| `whenCalm()`, `turn()`, `later(key, work)` | Schedule heavy rendering around camera motion. Work waiting for a suitable frame can proceed after 300 ms. A flight that stops receiving frames lands at its destination and releases the queue |
+| `holdDrawing(tab, loaded)` | The data of a tab is on its way. Its objects show their outlines and titles with a light running round them, and each is drawn once, with its data. Outlines keep the height the objects had last time, so nothing jumps |
+| `ready(elements)` | Draw these objects now while the rest wait for `loaded`. A new hold supersedes the earlier one. A rejected request releases its objects, reports the error and leaves the tab eligible for another load |
+| `updating(target, loaded)` | New data is on its way to objects that are already drawn: their old content steps back and a light runs round them until the promise settles or `ready` names them |
 | `writeIn(el)`, `drawAgain(el)`, `drawContent(el)` | Replay the entrance animation after you change content |
 | `pointAt(el)` | Briefly highlight an element |
 | `roomLight([r, g, b])` | Dim or tint the scene lighting, for example to signal an app-wide state |
@@ -188,9 +195,9 @@ Include `rostrum.css` on the page. Styling the title and the tab bar is up to yo
 | `objectOf(el)` | Get the object for an element. It has `moveTo`, `setSize`, `setScale`, `togglePin` and `reset` |
 | `camera.moveTo(x, y, height)` | Move the camera |
 | `listen(target, type, handler)` | Add an event listener that `destroy()` removes automatically |
-| `destroy()` | Shut the engine down and restore the page |
+| `destroy()` | Shut the engine down and give the page back its own scrolling and layout |
 
-The frame element fires `rostrum:tab` when the active tab changes, `rostrum:table` when the active table changes, `rostrum:arranged` when a layout changes and `rostrum:away` when a neighbouring tab leaves the view. Anything not documented here may change between versions.
+The frame element fires `rostrum:tab` when the active tab changes, `rostrum:table` when the active table changes, `rostrum:arranged` when a layout changes, `rostrum:away` when a neighbouring tab leaves the view and `rostrum:rail` with `{rise}` when the rail gains or loses a row, so a page can resize what lies under it. Anything not documented here may change between versions.
 
 ### Options
 
@@ -205,15 +212,17 @@ Only `frame`, `plane` and `tabs` are required. See `RostrumOptions` in `index.js
 | `tables` | Several tables on one page, each as `{tabs, place, start, storage}` |
 | `storage` | Key prefix for saved layouts in browser storage |
 | `rail` | Element that contains the tab buttons, each with a `data-tab` attribute |
+| `head` | Element that holds the page's own controls beside the rail. The rail ends before them, and tab buttons that don't fit move to a second row; the table and the plate move down by that row |
+| `dock`, `dockTop` | Selector for a tab's plate (its filters or commands) and where it stops at the top of the frame. The plate stays in place while it's in view and sticks at `dockTop` once scrolling brings it there |
 | `workbench` | Name of the workbench tab. Omit it to disable the workbench |
 | `objects` | CSS selector for objects. By default every visible child of a tab is an object |
 | `surfaces(section)` | Function that returns the objects of a tab, for full control over what counts as one |
 | `ownKey(el)` | Returns the stable key an object's layout is saved under. Defaults to `data-rostrum-name`, then the element id, then the heading text |
 | `redraw(tab)` | Called when a tab needs to re-render, for example after a resize or when it first comes into view |
-| `tint(el)`, `accents` | Glow colour of an object, and a selector for elements inside objects that glow on their own |
+| `tint(el)`, `accents` | Glow colour of an object, and a selector for elements inside objects that glow on their own. An accent inside a closed `<details>`, outside its summary, gives no light |
 | `strings` | Text of the built-in menus. See `STRINGS` in `index.js` for the keys |
 | `scene` | Set to `false` to disable the WebGL background and provide your own |
-| `controls` | Selectors for the inputs Rostrum restyles. Set to `false` to leave all inputs alone |
+| `controls` | Selectors for the inputs Rostrum restyles: `scrubbers`, `switches`, `spans`, `selects`, and `scrolls` for the boxes that get a drawn scrollbar whether or not they scroll yet (`'[data-rostrum-scroll]'` by default); `scrollers: false` stops the search for other boxes that scroll. Data that come into an object dress what these selectors name at once; the search for boxes that scroll reads the style and size of every element it looks at, so the table runs it only over the objects that changed, never over the whole plane, where every opened tab stays. Set to `false` to leave all inputs alone |
 | `chrome` | Toggles for built-in UI: `{viewfinder, lens, maps, settings}` |
 | `report(name, error)` | Error handler. Defaults to `console.error` |
 
@@ -225,13 +234,31 @@ Only `frame`, `plane` and `tabs` are required. See `RostrumOptions` in `index.js
 | `data-rostrum-popup` | Marks a custom popup so it gets the blur and typing effects |
 | `data-rostrum-sharp` | On a popup: selector for content that should stay sharp while the popup is open |
 | `data-rostrum-about="x y w h"` | On a tooltip: the region of its parent it refers to, as fractions. The tooltip is placed next to it |
+| `data-rostrum-ready` | On an object of a held tab that needs no data, a filter bar for example: it is drawn at once |
+| `data-rostrum-busy` | On a short text such as "calculating": it breathes, and a light runs round its object until the attribute or the element goes away. `quiet` leaves out the light, use it for work that takes minutes |
 | `data-rostrum-appear` | On a popup: `rise` for a short slide-in, or `own` if the popup animates itself |
 | `data-rostrum-fill` | Marks the scrollable area that grows when a visitor makes the object taller |
 | `data-rostrum-plain` | Rostrum doesn't restyle inputs inside this element |
+| `class="rostrum-button"` with `data-rostrum-look` | A button: `key`, `marks`, `line`, or `notch` and `plate` for icons. Add `data-rostrum-tone="danger"` or `data-rostrum-size="small"` |
+| `data-rostrum-look` on a switch or a segmented control | Switches: `track` (default), `lamp`, `check`, `bars`, `rail`, `dial`, `readout`, `beacon`, `core`. Segmented controls: `line` (default), `plate`, `marks` |
+| `data-rostrum-look` on a `<select>` | `large` for a prominent dropdown, `line` for one that sits on a line like a form field |
+| `data-rostrum-join` on a `<select multiple>` | `or` or `and`: how several picked choices combine. The menu gets a switch between the two and the plate names the mode after the count. A press writes the attribute and raises `input` and `change` like a pick does; the words come from `words.join`, `words.or` and `words.and` of `dressSelect` |
+| `data-rostrum-scroll` | Scrollbar of a scrollable box: `fill` (the default for any box that scrolls), `capsule`, `gauge`, `beam`, `rail`, `ticks`, `hair` or `none`; add `quiet` to show it only under the pointer |
+| `data-rostrum-look` on a range input or a `data-rostrum-span` host | `lens` (default), `shape`, `scale`, `meter` or `strip` |
+| `data-rostrum-span` | Leave the value empty on a wrapper for a pair of range inputs. A number on a table object sets its column span |
+| `data-rostrum-shape` | For the `shape` look: counts of equal bins from `min` to `max`, separated by spaces or commas |
+| `data-rostrum-log` | For the `shape` look: bars grow as the logarithm of the count instead of its square root |
+| `data-rostrum-kept` | For the `shape` look on one slider: the exact count the cut keeps, when the page set a value that lies between two steps (a cut found from a budget, say). It is shown once the slider has come to that value; any new value of the slider drops it, so set it after the value |
+| `data-rostrum-keep="below"` | For a `shape` slider: count what lies below the cut instead of above |
+| `data-rostrum-input` | On a `lens`, `shape` or `scale` slider: a field for typing the number |
+| `data-rostrum-numbers` | On a `scale` slider: the numbers of the scale under it |
+| `data-rostrum-open` | Set by Rostrum on the button of an open list: `below`, `above` or `over`. Buttons use it to light the edge the list came out of |
 
 ### What Rostrum changes on your page
 
-Rostrum takes over scrolling while it's running. `scrollIntoView`, `window.scrollTo` and `window.scrollY` are routed through the camera, and `scroll` events still fire when the camera moves, so existing code keeps working. `destroy()` restores everything. All of the engine's classes, ids and attributes are prefixed with `rostrum`.
+Rostrum takes over scrolling while it's running. `scrollIntoView`, `window.scrollTo` and `window.scrollY` are routed through the camera, and `scroll` events still fire when the camera moves, so existing code keeps working. `destroy()` gives scrolling back, puts the tabs and objects where they were and removes the elements, styles and listeners of the engine. Inputs it has restyled keep their look and go on working.
+
+Classes, ids and attributes of the engine are prefixed with `rostrum`. A few state marks have short names: `active` on the button of the open tab, `on` on the current button of the jump bar, `data-tip` in place of a `title` the engine shows as a tip, and `data-above`, `data-held`, `data-place`, `data-act`, `data-side` and `data-m` on elements the engine draws or restyles.
 
 ### Theming
 
@@ -249,17 +276,42 @@ None of these are loaded by default. Import the ones you need. Each module docum
 | Expandable rows | `controls/unfold.js` | `unfold(row, card)`. Elements with matching `data-rostrum-part` values animate between the row and the card |
 | Proportion bars | `charts/shares.js` | `shareColumns(shares)` and `shareRows(shares)`, where `shares` is `[{name, share, key}]` |
 | Toggle filter | `controls/facet.js` | `new Facet(host, options)` |
-| Autocomplete field | `controls/lookup.js` | `new Lookup(input, options)` |
+| Note | `rostrum.css` | `<p class="rostrum-note">text</p>`: small blue text with an exclamation mark in a ring, colour from `--rostrum-note` |
+| Value level | `rostrum.css` | `<span class="rostrum-level" data-rostrum-level="raised">0.97</span>`: a number past a level your page decides on. `raised` turns it yellow and `high` red, colours from `--rostrum-raised` and `--rostrum-high`. `data-rostrum-look` is `ink` (the default, only the number), `glow` (the number glows) or `mark` (a short lit bar before it) |
+| Row mark | `rostrum.css` | `<tr data-rostrum-mark="raised">`: a table row outlined with a soft inner glow, for rows the visitor changed or should look at. `raised` is yellow and `high` red, colours from `--rostrum-raised` and `--rostrum-high` |
+| Autocomplete field | `controls/lookup.js` | `new Lookup(input, options)`. Set `exact: true` to require `length` characters when choosing a value. The field can still be cleared |
 | Text filter bar | `controls/selection.js` | `new SelectionLine(host, options)` |
 | Restyled inputs | `controls/controls.js` | `dressControls(root)`, `dressSelect(select)`, `dressSegments(host)` |
-| Dropdown menu | `controls/menu.js` | `openMenu(anchor, {items, choose})` or `dressMenu(button, give)` |
+| Dropdown menu | `controls/menu.js` | `openMenu(anchor, {items, choose, look})` or `dressMenu(button, give)`, look is `words`, `brackets` or `rule` |
+| Question and message dialogs | `controls/dialog.js` | `askDialog({title, text, yes, no, tone})` opens a modal question in the middle of the frame and resolves to `true` or `false`. `tellDialog({title, text, close, tone})` shows a message and resolves when it is closed. Use them instead of `confirm()` and `alert()`. The class `rostrum-dialog` gives your own `<dialog>` the same look |
 | Date range picker | `controls/calendar.js` | `new PeriodPicker(host, options)` |
-| Chart helpers | `charts/charts.js` | `ChartCore.frame`, `ChartCore.column`, `ChartCore.box`, `ChartCore.swap` |
+| Chart helpers | `charts/charts.js` | `ChartCore.frame`, `ChartCore.column`, `ChartCore.box`, `ChartCore.swap`, `ChartCore.paintSight(c, x, y, r, {color, ring})` draws a sight over a canvas mark, `ChartCore.sightMarkup({size, color})` is the same sight as SVG for a legend |
 | Jump bar | `frame/stops.js` | `new Stops(bar, {rostrum})`, then `show([{title, targets}])` |
 | Edge gradient | `frame/ground.js` | `addGround({edge, size})` |
 | Profiler | `lib/diagnose.js` | `diagnose(rostrum)` returns a JSON report. `runDiagnostic(rostrum)` also shows progress and downloads it |
 
 `charts/charts.js` is a classic script, so load it with a `<script src>` tag before your own code. Rostrum restyles inputs inside the tabs automatically. Call `dressControls` for anything you add outside them.
+
+### Gallery updates
+
+Give each photo a unique, stable string key. The gallery calls `picture(item)` once per item on a page and again when you pass a changed item to `gallery.update(item)`. The description supplies the thumbnail, hover details and enlarged view. Call `update` after changing those details.
+
+For asynchronous paging, use the third argument of `load` to deliver the requested page. It identifies the request even when two pages have the same offset.
+
+```js
+const gallery = new Gallery(host, {
+  picture,
+  async load(offset, perPage, show) {
+    const page = await fetchPage(offset, perPage)
+    show(page)
+  }
+})
+gallery.show(initialPage)
+```
+
+Calling `gallery.show(page)` inside a loader still works when offsets identify the outstanding requests. Use `gallery.show(page, null)` for a new filter. Clear the selection with `gallery.pickNone()` as soon as the filter changes. The page should discard stale responses before updating its own counts or data.
+
+`gallery.step(-1)` and `gallery.step(1)` use the same bounds as the page buttons. A selection made with `pickEverything()` survives paging. Check `gallery.picking` before using a shortcut for a bulk action. Clearing the selection, picking manually, starting another selection or stopping the gallery invalidates the pending answer.
 
 ## How it works
 
@@ -267,9 +319,9 @@ None of these are loaded by default. Import the ones you need. Each module docum
 
 **Background.** The table is a single WebGL fragment shader: a slab under each tab, a few soft lights and the glow of each object. A full render takes most of a frame on an integrated GPU, so Rostrum doesn't render on every frame. Between renders the browser transforms the last image to follow the camera. The table is flat, so this reprojection is accurate, and page content keeps moving at the full refresh rate.
 
-**Slow devices.** When rendering falls behind, the resolution of the background drops, and it recovers when there is headroom. Phones and machines without a GPU get a lite mode with fewer lights and less frequent renders. Without a GPU, blur effects are turned off.
+**Slow devices.** When rendering falls behind, the resolution of the background drops, and it recovers when there is headroom. Phones and machines without a GPU get a lite mode with fewer lights and less frequent renders. Without a GPU, blur effects are turned off and a render is drawn in strips over several frames, so the page keeps responding.
 
-**Painting.** Panning shouldn't trigger repaints. The page layer holds a paused animation, which makes Chromium rasterize it once and only composite it afterwards. For the same reason, avoid selectors that match on the `style` attribute and then descend, such as `[style*="overflow"] th`. The engine updates that attribute on every frame.
+**Painting.** Panning shouldn't trigger repaints. The page layer holds a paused animation, which makes Chromium rasterize it once and only composite it afterwards. Every object on the table also gets its own compositor layer: when a large page was a single layer, Chromium still repainted it on every frame of a pan. A layer makes each object a stacking context, so an object with an open popup is raised above the others. To keep panning free of repaints, also avoid selectors that match on the `style` attribute and then descend, such as `[style*="overflow"] th`. The engine updates that attribute on every frame.
 
 **Known issue.** Don't animate `clip-path` and `filter` on the same element under the camera. On Intel Iris Xe this crashes the tab.
 

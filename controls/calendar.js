@@ -2,7 +2,7 @@
    Changes in the open calendar reach the site when it closes, Escape cancels them
    Times are wall clock seconds counted as UTC, the end of a period is not included */
 
-import {DAY, HOUR, MINUTE, PeriodClock, sharpCanvas, two} from './clock.js';
+import {DAY, HOUR, MINUTE, PeriodClock, dayOf, sharpCanvas, two} from './clock.js';
 import {esc, wheelNotches} from '../lib/util.js';
 
 const WIDTH_OF = {day: 2, month: 2, year: 4, hour: 2, minute: 2};
@@ -23,10 +23,11 @@ const parts = seconds => {
   return {year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes()};
 };
 const wall = (year, month, day, hour = 0, minute = 0) => Date.UTC(year, month, day, hour, minute) / 1000;
+const validPeriod = (from, to) => Number.isFinite(from) && Number.isFinite(to) && from >= wall(100, 0, 1) && to <= wall(10000, 0, 1) && from < to;
 
 export const dateText = seconds => {
   const p = parts(seconds);
-  return `${two(p.day)}.${two(p.month + 1)}.${p.year}`;
+  return `${two(p.day)}.${two(p.month + 1)}.${String(p.year).padStart(4, '0')}`;
 };
 const timeText = seconds => {
   const p = parts(seconds);
@@ -38,7 +39,8 @@ export function readDate(text) {
   const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(text.trim());
   if (!m) return null;
   const at = wall(+m[3], +m[2] - 1, +m[1]);
-  return parts(at).day === +m[1] && parts(at).month === +m[2] - 1 ? at : null;
+  const date = parts(at);
+  return date.day === +m[1] && date.month === +m[2] - 1 && date.year === +m[3] ? at : null;
 }
 
 export function readTime(text) {
@@ -64,20 +66,21 @@ export function stepField(text, part, delta) {
 
 const ONE_STAMP = /^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?:\s+(\d{1,2}):(\d{2}))?$/;
 
-/* A typed moment, without a year it is the latest one not in the future
+/* A typed moment, without a year it is the last one that is not after latest
    With end set it is the end of a period, the next day after a date or the next minute after a time */
-function stampOf(text, now, end) {
+function stampOf(text, latest, end) {
   const m = ONE_STAMP.exec(text.trim());
   if (!m) return null;
   const day = +m[1], month = +m[2] - 1, hour = m[4] === undefined ? 0 : +m[4], minute = m[5] === undefined ? 0 : +m[5];
   if (month < 0 || month > 11 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
-  let year = m[3] ? +m[3] : parts(now).year;
+  let year = m[3] ? +m[3] : parts(latest).year;
   let at = wall(year, month, day, hour, minute);
-  if (parts(at).day !== day) return null;
-  if (!m[3] && at > now) {
+  if (!m[3] && at > latest) {
     year -= 1;
     at = wall(year, month, day, hour, minute);
   }
+  const date = parts(at);
+  if (date.day !== day || date.month !== month || date.year !== year) return null;
   if (!end) return at;
   return m[4] === undefined ? at + DAY : at + MINUTE;
 }
@@ -95,16 +98,16 @@ function backFromNow(typed, now, units) {
   if (!tokens.length || tokens.map(token => token[0]).join('') !== text) return null;
   const count = {minute: 0, hour: 0, day: 0, week: 0, month: 0, year: 0};
   for (const [, amount, name] of tokens) {
-    const kind = Object.keys(count).find(unit => units[unit].includes(name));
-    if (!kind || !+amount) return null;
+    const kind = Object.keys(count).find(unit => units?.[unit]?.some(word => word.toLowerCase() === name));
+    if (!kind || !+amount || !Number.isSafeInteger(+amount)) return null;
     count[kind] += +amount;
   }
   const days = count.day + count.week * 7, months = count.month + count.year * 12;
   if (count.minute || count.hour) {
-    const minute = now - (now % MINUTE);
+    const minute = Math.floor(now / MINUTE) * MINUTE;
     return {from: monthsBack(minute, months) - days * DAY - count.hour * HOUR - count.minute * MINUTE, to: minute + MINUTE};
   }
-  const dayStart = now - (now % DAY);
+  const dayStart = dayOf(now);
   return {from: monthsBack(dayStart, months) - days * DAY + DAY, to: dayStart + DAY};
 }
 
@@ -112,25 +115,27 @@ function backFromNow(typed, now, units) {
    Returns {from, to}, or null when the text is not understood */
 export function parseRange(text, now, words) {
   const typed = text.trim().toLowerCase();
-  if (!typed) return null;
-  const dayStart = now - (now % DAY);
-  if (typed === words.today) return {from: dayStart, to: dayStart + DAY};
-  if (typed === words.yesterday) return {from: dayStart - DAY, to: dayStart};
+  if (!typed || !Number.isFinite(now)) return null;
+  const dayStart = dayOf(now);
+  const range = (from, to) => validPeriod(from, to) ? {from, to} : null;
+  if (typed === words.today?.toLowerCase()) return range(dayStart, dayStart + DAY);
+  if (typed === words.yesterday?.toLowerCase()) return range(dayStart - DAY, dayStart);
   const back = backFromNow(typed, now, words.units);
-  if (back) return back;
+  if (back) return range(back.from, back.to);
   const named = /^(\p{L}+)(?:\s+(\d{4}))?$/u.exec(typed);
   if (named) {
-    const month = words.months.findIndex(name => name.startsWith(named[1]) && named[1].length >= 3);
+    const month = (words.months || []).findIndex(name => name.toLowerCase().startsWith(named[1]) && named[1].length >= 3);
     if (month < 0) return null;
     let year = named[2] ? +named[2] : parts(now).year;
     if (!named[2] && wall(year, month, 1) > now) year -= 1;
-    return {from: wall(year, month, 1), to: wall(year, month + 1, 1)};
+    if (year < 100) return null;
+    return range(wall(year, month, 1), wall(year, month + 1, 1));
   }
-  const sides = typed.split(/\s*[–—]\s*|\s+-\s+|\s*\.\.\s*/);
+  const sides = typed.split(/[–—-]|\.\./);
   if (sides.length > 2) return null;
-  const from = stampOf(sides[0], now, false), to = stampOf(sides[sides.length - 1], now, true);
-  if (from === null || to === null || to <= from) return null;
-  return {from, to};
+  // a range typed during the day may end later today
+  const latest = sides.length > 1 ? dayStart + DAY - 1 : now, from = stampOf(sides[0], latest, false), to = stampOf(sides[sides.length - 1], latest, true);
+  return range(from, to);
 }
 
 /* Sums the buckets {t, values} that touch [from, to), each counted whole
@@ -148,10 +153,12 @@ export function sumRange(buckets, seconds, from, to) {
 
 /* sums [from, to) from the days it covers whole and, where hoursOf(day) knows them, the hours of the days it covers in part */
 export function sumPeriod(dayBuckets, hoursOf, from, to) {
-  const firstDay = from - (from % DAY), lastDay = (to - 1) - ((to - 1) % DAY), sums = [];
+  const firstDay = dayOf(from), lastDay = dayOf(to - 1), sums = [];
   const inDay = (day, low, high) => {
-    const hours = low === day && high === day + DAY ? null : hoursOf(day);
-    sums.push(hours ? sumRange(hours, HOUR, low, high) : sumRange(dayBuckets, DAY, low, high));
+    const whole = low === day && high === day + DAY, hours = whole ? null : hoursOf(day);
+    const sum = hours ? sumRange(hours, HOUR, low, high) : sumRange(dayBuckets, DAY, low, high);
+    if (!whole && !hours) sum.exact = false;
+    sums.push(sum);
   };
   inDay(firstDay, from, Math.min(to, firstDay + DAY));
   if (lastDay > firstDay) {
@@ -178,6 +185,7 @@ export class PeriodPicker {
     this.host = host;
     this.options = options;
     this.buckets = new Map();
+    this.dayState = 'unavailable';
     this.most = 1;
     this.window = {from: 0, to: DAY};
     // the period last exchanged with the site, this.window can be ahead of it while the calendar is open
@@ -199,7 +207,7 @@ export class PeriodPicker {
     this.pull = null;
     const {words} = options;
     const part = name => `<input data-part="${name}" class="rostrum-period-w${WIDTH_OF[name]}" maxlength="${WIDTH_OF[name]}" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="${esc(words.parts[name])}">`;
-    // кожен кінець періоду це група з власною назвою, тож однакові поля дня й місяця різняться для читача екрана
+    // each end of the period is a named group, so a screen reader tells its day and month from those of the other end
     const end = (side, label) => `<span class="rostrum-period-end" data-side="${side}" role="group" aria-label="${esc(label)}"><span class="rostrum-period-label">${esc(label)}</span><span class="rostrum-period-stamp">${part('day')}<i>.</i>${part('month')}<i>.</i>${part('year')}<b></b>${part('hour')}<i>:</i>${part('minute')}</span></span>`;
     host.classList.add('rostrum-period');
     host.classList.toggle('rostrum-period-dates', !!options.dates);
@@ -231,10 +239,19 @@ export class PeriodPicker {
     this.typedField = $('.rostrum-period-typed');
     /** @type {any[]} */
     this.inputs = [...host.querySelectorAll('.rostrum-period-stamp input')];
+    if (options.dates) {
+      for (const el of this.inputs) if (['hour', 'minute'].includes(el.dataset.part)) el.disabled = true;
+      this.inputs = this.inputs.filter(el => !el.disabled);
+    }
     this.stepsTimer = 0;
+    this.asked = 0;
     this.abort = new AbortController();
     this.clock = options.dates ? null : new PeriodClock($('.rostrum-period-clock'), {
-      bar: options.bar, marks: options.marks, loadHours: options.loadHours, failed: options.failed, fromLabel: words.from, toLabel: words.to,
+      bar: options.bar, marks: options.marks, loadHours: options.loadHours, fromLabel: words.from, toLabel: words.to,
+      failed: error => {
+        this.paint();
+        options.failed(error);
+      },
       dayText: day => `${parts(day).day} ${words.monthsShort[parts(day).month]}`,
       seasonOf: day => SEASONS[parts(day).month],
       change: (window, final) => this.takeHours(window, final),
@@ -251,20 +268,42 @@ export class PeriodPicker {
   }
 
   stop() {
+    this.asked++;
     this.abort.abort();
     clearTimeout(this.stepsTimer);
     this.lineWatch.disconnect();
     if (this.clock) this.clock.stop();
-    this.host.classList.remove('rostrum-period');
+    this.host.classList.remove('rostrum-period', 'rostrum-period-dates');
     this.host.replaceChildren();
   }
 
   async refresh() {
-    const answer = await this.options.load();
+    const asked = ++this.asked;
+    this.dayState = 'pending';
+    this.dayError = null;
+    this.history = null;
     if (this.clock) this.clock.forget();
-    this.buckets = new Map(answer.buckets.map(b => [b.t, b]));
-    this.most = Math.max(1, ...answer.buckets.map(b => b.values[this.options.bar] || 0));
-    if (answer.buckets.length) this.history = {from: answer.buckets[0].t, to: answer.buckets[answer.buckets.length - 1].t + DAY};
+    if (this.buckets?.size) {
+      this.buckets.clear();
+      this.drawLine();
+    }
+    if (!this.panel.hidden) this.render();
+    try {
+      const answer = await this.options.load();
+      if (asked !== this.asked) return;
+      const buckets = new Map(answer.buckets.map(b => [b.t, b]));
+      this.most = answer.buckets.reduce((most, b) => Math.max(most, b.values[this.options.bar] || 0), 1);
+      this.history = answer.buckets.length ? {from: answer.buckets[0].t, to: answer.buckets[answer.buckets.length - 1].t + DAY} : null;
+      this.buckets = buckets;
+      this.dayState = 'ready';
+    } catch (error) {
+      if (asked === this.asked) {
+        this.dayState = 'failed';
+        this.dayError = error;
+        if (!this.panel.hidden) this.paint();
+      }
+      throw error;
+    }
     this.drawLine();
     if (!this.panel.hidden) this.render();
   }
@@ -273,6 +312,8 @@ export class PeriodPicker {
      Ignored while a ruler is held or the open calendar has changes not sent yet */
   show(from, to) {
     if ((this.clock && this.clock.held) || (!this.panel.hidden && this.ahead())) return;
+    if (from !== null && !validPeriod(from, to)) throw new RangeError(`Invalid calendar period: ${from} to ${to}`);
+    if (this.clock) this.clock.cancelHold();
     this.empty = from === null;
     this.window = this.empty ? {from: 0, to: 0} : {from, to};
     this.applied = this.empty ? null : {from, to};
@@ -290,7 +331,8 @@ export class PeriodPicker {
 
   writeSide(side, seconds) {
     const [day, month, year] = dateText(seconds).split('.'), [hour, minute] = timeText(seconds).split(':');
-    for (const [name, value] of Object.entries({day, month, year, hour, minute})) this.partOf(side, name).value = value;
+    const values = this.options.dates ? {day, month, year} : {day, month, year, hour, minute};
+    for (const [name, value] of Object.entries(values)) this.partOf(side, name).value = value;
   }
 
   /* the side being typed in keeps its text and its error marks unless force is set */
@@ -302,7 +344,11 @@ export class PeriodPicker {
       if (kept !== 'from') this.writeSide('from', w.from);
       if (kept !== 'to') this.writeSide('to', w.to - MINUTE);
     }
-    for (const el of this.inputs) if (this.sideOf(el) !== kept) el.classList.remove('rostrum-period-bad');
+    for (const el of this.inputs) {
+      if (this.sideOf(el) === kept) continue;
+      el.classList.remove('rostrum-period-bad');
+      el.removeAttribute('aria-invalid');
+    }
     if (!kept) this.said.textContent = '';
     this.drawLine();
   }
@@ -314,24 +360,31 @@ export class PeriodPicker {
     this.lengthEl.textContent = empty ? options.wholeText : options.lengthText(w.from, w.to);
     const sharp = sharpCanvas(canvas);
     if (!sharp) return;
-    const {c, width, height} = sharp, base = height - 1.5, top = 4, firstDay = w.from - (w.from % DAY), days = Math.max(1, Math.ceil((w.to - firstDay) / DAY));
-    const seen = [];
-    for (let i = 0; i < days; i++) seen.push(this.buckets.get(firstDay + i * DAY));
-    const most = Math.max(1, ...seen.map(b => (b ? b.values[options.bar] || 0 : 0))), step = width / days, wide = Math.max(1, step - (step > 3 ? 1 : 0));
+    const {c, width, height} = sharp, base = height - 1.5, top = 4, firstDay = dayOf(w.from), days = Math.max(1, Math.ceil((w.to - firstDay) / DAY));
+    const step = width / days, wide = Math.max(1, step - (step > 3 ? 1 : 0)), seen = new Map(), marks = options.marks.map(() => new Set());
+    let most = 1;
+    const add = b => {
+      if (!b || b.t < firstDay || b.t >= w.to) return;
+      const at = (b.t - firstDay) / DAY * step, x = step < 1 ? Math.floor(at) : at, count = b.values[options.bar] || 0;
+      if (count > (seen.get(x) || 0)) seen.set(x, count);
+      most = Math.max(most, count);
+      options.marks.forEach((mark, row) => {
+        if (b.values[mark.name]) marks[row].add(x);
+      });
+    };
+    if (days < this.buckets.size) {
+      for (let i = 0; i < days; i++) add(this.buckets.get(firstDay + i * DAY));
+    } else for (const b of this.buckets.values()) add(b);
     c.fillStyle = ink;
-    seen.forEach((b, i) => {
-      const count = b ? b.values[options.bar] || 0 : 0;
-      if (!count) return;
+    seen.forEach((count, x) => {
       const h = Math.max(1.5, Math.sqrt(count / most) * (base - top));
       c.globalAlpha = LINE_ALPHA;
-      c.fillRect(i * step, base - h, wide, h);
+      c.fillRect(x, base - h, wide, h);
     });
     options.marks.forEach((mark, row) => {
       c.fillStyle = mark.color;
       c.globalAlpha = 1;
-      seen.forEach((b, i) => {
-        if (b && b.values[mark.name]) c.fillRect(i * step, row * 3, Math.max(1.5, wide), 2);
-      });
+      for (const x of marks[row]) c.fillRect(x, row * 3, Math.max(1.5, wide), 2);
     });
     c.globalAlpha = 1;
     c.fillStyle = ink;
@@ -345,8 +398,8 @@ export class PeriodPicker {
 
   readSide(side) {
     const text = names => names.map(name => this.partOf(side, name).value.trim());
-    const [day, month, year] = text(['day', 'month', 'year']), [hour, minute] = text(['hour', 'minute']);
-    return {date: readDate(`${day}.${month}.${year}`), time: readTime(`${hour}:${minute}`)};
+    const [day, month, year] = text(['day', 'month', 'year']);
+    return {date: readDate(`${day}.${month}.${year}`), time: this.options.dates ? 0 : readTime(text(['hour', 'minute']).join(':'))};
   }
 
   commit() {
@@ -359,9 +412,11 @@ export class PeriodPicker {
       else field.removeAttribute('aria-invalid');
     });
     mark('from', ['day', 'month', 'year'], from.date === null);
-    mark('from', ['hour', 'minute'], from.time === null);
     mark('to', ['day', 'month', 'year'], to.date === null);
-    mark('to', ['hour', 'minute'], to.time === null);
+    if (!options.dates) {
+      mark('from', ['hour', 'minute'], from.time === null);
+      mark('to', ['hour', 'minute'], to.time === null);
+    }
     if (from.date === null || from.time === null || to.date === null || to.time === null) {
       this.said.textContent = options.notUnderstood;
       return;
@@ -378,7 +433,9 @@ export class PeriodPicker {
   }
 
   choose(from, to, close = true) {
+    if (!validPeriod(from, to)) throw new RangeError(`Invalid calendar period: ${from} to ${to}`);
     clearTimeout(this.stepsTimer);
+    if (this.clock) this.clock.cancelHold();
     this.empty = false;
     this.window = {from, to};
     this.pending = null;
@@ -522,7 +579,8 @@ export class PeriodPicker {
   }
 
   hide() {
-    // фокус із закритої панелі вертається на кнопку календаря
+    if (this.clock) this.clock.cancelHold();
+    // focus goes from the closed panel back to the calendar button
     if (!this.panel.hidden && this.panel.contains(document.activeElement)) this.line.focus({preventScroll: true});
     this.panel.hidden = true;
     this.line.setAttribute('aria-expanded', 'false');
@@ -541,6 +599,7 @@ export class PeriodPicker {
       return;
     }
     this.panel.hidden = false;
+    if (this.clock) this.clock.askAgain();
     this.line.setAttribute('aria-expanded', 'true');
     this.presets = typeof this.options.presets === 'function' ? this.options.presets() : this.options.presets;
     this.ready.innerHTML = this.presets.map((p, i) => `<button type="button" data-preset="${i}">${esc(p.label)}</button>`).join('');
@@ -571,14 +630,14 @@ export class PeriodPicker {
   }
 
   render() {
-    const {left, options} = this, {words} = options, today = options.now() - (options.now() % DAY);
+    const {left, options} = this, {words} = options, today = dayOf(options.now());
     const {year} = left, sums = Array(12).fill(0);
     for (const b of this.buckets.values()) {
       const p = parts(b.t);
       if (p.year === year) sums[p.month] += b.values[options.bar] || 0;
     }
     const most = Math.max(1, ...sums), right = parts(wall(left.year, left.month + 1, 1));
-    // перемальований календар повертає фокус на ту саму кнопку року, місяця чи дня
+    // a redrawn calendar gives focus back to the same year, month or day
     const focused = /** @type {HTMLElement | null} */ (document.activeElement), kept = focused && this.panel.contains(focused) ? ['year', 'jump', 'day', 'month'].find(key => focused.dataset[key] !== undefined) : undefined;
     const keptValue = kept ? focused.dataset[kept] : '';
     this.years.innerHTML = `<button type="button" data-year="-1" aria-label="${year - 1}">‹</button><b>${year}</b><button type="button" data-year="1" aria-label="${year + 1}">›</button>` +
@@ -623,19 +682,24 @@ export class PeriodPicker {
       cell.classList.toggle('rostrum-day-in', day + DAY > from && day < to);
       cell.classList.toggle('rostrum-day-edge', (day <= from && day + DAY > from) || (day < to && day + DAY >= to));
     }
-    const buckets = [...this.buckets.values()], {clock, hoveredHour} = this;
-    const say = (a, b, {totals, exact}) => {
-      this.readoutEl.textContent = [options.rangeText(a, b), options.summary(totals, exact)].filter(Boolean).join(' · ');
+    const {clock, hoveredHour} = this;
+    const say = (a, b, summary) => {
+      this.readoutEl.textContent = [options.rangeText(a, b), summary].filter(Boolean).join(' · ');
     };
+    const status = (state, error) => state === 'pending' ? '…' : state === 'failed' ? `— ${error}` : '';
     if (hoveredHour !== null && clock) {
-      const bucket = clock.bucketAt(hoveredHour);
-      say(hoveredHour, hoveredHour + HOUR, {totals: bucket ? bucket.values : {}, exact: true});
+      const {state, bucket, error} = clock.hourAt(hoveredHour);
+      say(hoveredHour, hoveredHour + HOUR, state === 'ready' ? options.summary(bucket ? bucket.values : {}, true) : status(state, error));
     } else if (this.empty && pending === null && hovered === null) {
       this.readoutEl.textContent = options.wholeText;
-    } else if (hovered !== null && pending === null) {
-      say(hovered, hovered + DAY, sumRange(buckets, DAY, hovered, hovered + DAY));
     } else {
-      say(from, to, sumPeriod(buckets, day => (clock ? clock.hoursOf(day) : null), from, to));
+      const day = hovered !== null && pending === null;
+      if (this.dayState !== 'ready') say(day ? hovered : from, day ? hovered + DAY : to, status(this.dayState, this.dayError));
+      else if (day) say(hovered, hovered + DAY, options.summary(this.buckets.get(hovered)?.values || {}, true));
+      else {
+        const {totals, exact} = sumPeriod([...this.buckets.values()], date => (clock ? clock.hoursOf(date) : null), from, to);
+        say(from, to, options.summary(totals, exact));
+      }
     }
   }
 

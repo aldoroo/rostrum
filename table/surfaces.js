@@ -34,7 +34,7 @@ export function ownKeyOf(el) {
 // a figure never shrinks below this share of its own size
 const READING_LEAST = 0.62;
 // how far a figure may step over the rim of its cell when fx.reading says nothing
-export const READING_ROOM = 10;
+const READING_ROOM = 10;
 
 /* A big figure may step over the rim of its cell by room pixels, beyond that its size gives way
    All measures come before all writes, a write between them would lay the page out for each cell */

@@ -22,12 +22,15 @@ export class Gallery {
   constructor(host, options) {
     this.host = host;
     this.options = options;
-    this.store = createStore('', options.report || ((what, error) => console.error(`${wallClock()} rostrum gallery: ${what}`, error)));
+    this.report = options.report || ((what, error) => console.error(`${wallClock()} rostrum gallery: ${what}`, error));
+    this.store = createStore('', this.report);
     this.words = {...WORDS, ...(options.strings || {})};
     /** @type {any[]} */
     this.items = [];
     /** @type {Map<string, any>} */
     this.pictures = new Map();
+    this.positions = new Map();
+    this.descriptions = [];
     /** @type {Set<string>} */
     this.selected = new Set();
     /** @type {string | null} */
@@ -43,7 +46,10 @@ export class Gallery {
     this.offset = 0;
     // all pictures of all pages are picked, the choice outlives a turn of the page
     this.whole = false;
-    this.turning = false;
+    // the turns of the page still waiting for their pictures
+    this.turns = new Map();
+    this.asked = this.shown = this.selection = 0;
+    this.picking = false;
     const kept = this.remembered();
     const low = options.minColumns || 3, high = options.maxColumns || 16;
     this.columns = Math.max(low, Math.min(high, kept.columns || options.columns || 9));
@@ -111,6 +117,9 @@ export class Gallery {
       }
     }, {signal});
     window.addEventListener('pointerup', () => { paint = null; }, {signal});
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && this.picking && !this.opened) this.pickNone();
+    }, {signal});
     this.grid.addEventListener('pointerleave', () => {
       this.hovered = null;
       this.bars(null);
@@ -142,19 +151,19 @@ export class Gallery {
     document.body.append(plate);
     plate.addEventListener('click', (/** @type {any} */ e) => {
       const button = e.target.closest('button');
-      if (!button) return;
-      const keys = [...this.selected];
+      if (!button || button.disabled) return;
       if (button.dataset.plate === 'none') this.pickNone();
-      else if (button.dataset.plate === 'menu') {
-        if (menuOpenAt(button)) closeMenu();
-        else openMenu(button, {head: `${menu.label || ''} · ${keys.length}`, items: menu.items, choose: id => menu.choose(id, keys)});
-      } else if (button.dataset.action) pickBar.choose(button.dataset.action, keys);
+      else if (button.dataset.plate === 'menu') this.choose(button, [...this.selected]);
+      else if (button.dataset.action) pickBar.choose(button.dataset.action, [...this.selected]);
     }, {signal});
     return plate;
   }
 
   stop() {
     this.abort.abort();
+    this.turns.clear();
+    this.cancelPick();
+    this.closeMenu();
     if (this.plate) this.plate.remove();
     this.viewer.stop();
     for (const pager of this.pagers) pager.destroy();
@@ -206,14 +215,28 @@ export class Gallery {
   }
 
   /* another page is asked for, a choice over all pages stays */
-  turn(offset) {
-    this.turning = this.whole;
-    const done = () => { this.turning = false; };
-    Promise.resolve(this.options.load(offset, this.perPage)).then(done, done);
+  step(direction) {
+    this.pagers[0].step(direction);
   }
 
-  html(item) {
-    const p = this.options.picture(item);
+  turn(offset) {
+    if (this.abort.signal.aborted) return;
+    const turn = ++this.asked;
+    this.turns.set(offset, turn);
+    this.loadPage(offset, turn);
+  }
+
+  async loadPage(offset, turn) {
+    try {
+      await this.options.load(offset, this.perPage, data => this.show(data, turn));
+    } catch (error) {
+      this.report(`load:${offset}`, error);
+    } finally {
+      if (this.turns.get(offset) === turn) this.turns.delete(offset);
+    }
+  }
+
+  html(p) {
     const shares = (p.shares || []).map(s => `<i style="width:${(s.share * 100).toFixed(1)}%;background:${s.color}"></i>`).join('');
     return `<figure class="rostrum-picture${this.selected.has(p.key) ? ' rostrum-picked' : ''}${p.faded ? ' rostrum-faded' : ''}" data-key="${esc(p.key)}"` +
       `${p.mark ? ` style="--rostrum-picture-mark:${p.mark}"` : ''}${p.title ? ` title="${esc(p.title)}"` : ''}>` +
@@ -228,34 +251,78 @@ export class Gallery {
       `<figcaption><b>${esc(p.label || '')}</b><span>${esc(p.value ?? '')}</span></figcaption></figure>`;
   }
 
-  show({items, total, offset}) {
+  show({items, total, offset}, turn = this.turns.get(offset)) {
+    if (this.abort.signal.aborted || (turn != null && turn <= this.shown)) return;
+    const positions = new Map(), descriptions = items.map((item, index) => {
+      const p = this.options.picture(item);
+      if (typeof p.key !== 'string' || !p.key || positions.has(p.key)) throw new Error(`Invalid or duplicate gallery key "${p.key}" at offset ${offset + index}`);
+      positions.set(p.key, index);
+      return p;
+    });
+    this.shown = turn ?? ++this.asked;
+    this.closeMenu();
+    this.close();
+    this.bars(null);
     this.items = items;
+    this.positions = positions;
+    this.descriptions = descriptions;
     this.total = total;
     this.offset = offset;
-    if (!this.turning) {
+    if (turn == null) this.cancelPick();
+    if (turn == null || !this.whole) {
       this.selected.clear();
       this.whole = false;
     }
     this.hovered = this.last = null;
-    this.grid.innerHTML = items.map(item => this.html(item)).join('');
+    this.grid.innerHTML = descriptions.map(p => this.html(p)).join('');
     this.pictures = new Map([...this.grid.children].map(el => [el.dataset.key, el]));
     this.dress();
     this.picked();
   }
 
   update(item) {
-    const key = this.options.picture(item).key, old = this.pictures.get(key), at = this.items.findIndex(it => this.options.picture(it).key === key);
-    if (!old || at < 0) return;
+    const p = this.options.picture(item), key = p.key, old = this.pictures.get(key), at = this.positions.get(key);
+    if (!old) return;
+    const before = this.descriptions[at];
     this.items[at] = item;
-    old.insertAdjacentHTML('afterend', this.html(item));
-    const fresh = old.nextElementSibling;
-    old.remove();
-    if (this.barsOn === old) this.barsOn = this.barsBox = null;
-    this.pictures.set(key, fresh);
+    this.descriptions[at] = p;
+    if (this.sameImage(before, p)) {
+      old.classList.toggle('rostrum-faded', !!p.faded);
+      if (before.mark !== p.mark) old.style.setProperty('--rostrum-picture-mark', p.mark || '');
+      if (before.label !== p.label) old.querySelector('figcaption b').textContent = p.label || '';
+      if (before.value !== p.value) old.querySelector('figcaption span').textContent = p.value ?? '';
+      if (before.stamp !== p.stamp) {
+        let stamp = old.querySelector('.rostrum-picture-stamp');
+        if (!p.stamp) stamp?.remove();
+        else {
+          if (!stamp) {
+            stamp = document.createElement('span');
+            stamp.className = 'rostrum-picture-stamp';
+            old.querySelector('.rostrum-picture-name').before(stamp);
+          }
+          stamp.textContent = p.stamp;
+        }
+      }
+    } else {
+      if (this.anchor && old.contains(this.anchor)) this.closeMenu();
+      const hovered = this.barsOn === old;
+      old.insertAdjacentHTML('afterend', this.html(p));
+      const fresh = old.nextElementSibling;
+      old.remove();
+      this.pictures.set(key, fresh);
+      if (hovered) this.bars(fresh);
+    }
     if (this.opened === key) this.open(key);
   }
 
+  sameImage(before, after) {
+    if (before === after || before.src !== after.src || before.name !== after.name || before.title !== after.title) return false;
+    const a = before.shares || [], b = after.shares || [];
+    return a.length === b.length && a.every((part, i) => part !== b[i] && part.share === b[i].share && part.color === b[i].color && part.name === b[i].name);
+  }
+
   mark(key, on) {
+    this.cancelPick();
     if (on) this.selected.add(key);
     else this.selected.delete(key);
     const picture = this.pictures.get(key);
@@ -277,13 +344,38 @@ export class Gallery {
   }
 
   pickAll() {
+    this.cancelPick();
     for (const key of this.pictures.keys()) this.mark(key, true);
     this.picked();
   }
 
+  cancelPick() {
+    this.selection++;
+    if (this.picking) this.pending(false);
+  }
+
+  pending(on) {
+    this.picking = on;
+    const button = this.host.querySelector('[data-pick="everything"]');
+    if (button) button.setAttribute('aria-busy', String(on));
+    if (this.plate) for (const action of this.plate.querySelectorAll('button:not([data-plate="none"])')) action.disabled = on;
+  }
+
   async pickEverything() {
-    const keys = await this.options.everything();
-    if (!keys) return;
+    if (this.abort.signal.aborted) return;
+    const version = ++this.selection;
+    this.closeMenu();
+    this.pending(true);
+    let keys;
+    try {
+      keys = await this.options.everything();
+      if (version !== this.selection || !keys) return;
+    } catch (error) {
+      this.report('pickEverything', error);
+      return;
+    } finally {
+      if (version === this.selection) this.pending(false);
+    }
     this.selected = new Set(keys);
     this.whole = true;
     for (const [key, picture] of this.pictures) picture.classList.toggle('rostrum-picked', this.selected.has(key));
@@ -291,7 +383,10 @@ export class Gallery {
   }
 
   pickNone() {
-    for (const key of [...this.selected]) this.mark(key, false);
+    this.cancelPick();
+    this.closeMenu();
+    for (const [key, picture] of this.pictures) if (this.selected.has(key)) picture.classList.remove('rostrum-picked');
+    this.selected.clear();
     this.whole = false;
     this.picked();
   }
@@ -303,8 +398,7 @@ export class Gallery {
     this.barsOn = picture;
     this.barsBox = null;
     if (!picture || this.layout !== 'grid') return;
-    const item = this.items.find(it => this.options.picture(it).key === picture.dataset.key);
-    const shares = item ? this.options.picture(item).shares || [] : [];
+    const shares = this.descriptions[this.positions.get(picture.dataset.key)].shares || [];
     if (!shares.some(share => share.name)) return;
     const box = document.createElement('div');
     box.className = 'rostrum-picture-bars';
@@ -319,18 +413,30 @@ export class Gallery {
 
   /* the menu of a picture acts on the picture, or on everything picked when it is one of them */
   openMenu(key, anchor) {
+    this.choose(anchor, this.selected.has(key) && this.selected.size > 1 ? [...this.selected] : [key]);
+  }
+
+  closeMenu() {
+    if (this.anchor && menuOpenAt(this.anchor)) closeMenu();
+    this.anchor = null;
+  }
+
+  choose(anchor, keys) {
+    if (this.picking) return;
     if (menuOpenAt(anchor)) {
-      closeMenu();
+      this.closeMenu();
       return;
     }
-    const {menu} = this.options, keys = this.selected.has(key) && this.selected.size > 1 ? [...this.selected] : [key];
-    openMenu(anchor, {head: `${menu.label || ''}${keys.length > 1 ? ` · ${keys.length}` : ''}`, items: menu.items, choose: id => menu.choose(id, keys)});
+    this.anchor = anchor;
+    const {menu} = this.options, version = this.selection, page = this.shown;
+    openMenu(anchor, {head: `${menu.label || ''}${keys.length > 1 || anchor.dataset.plate ? ` · ${keys.length}` : ''}`, items: menu.items, choose: id => {
+      if (version === this.selection && page === this.shown) menu.choose(id, keys);
+    }});
   }
 
   open(key) {
-    const item = this.items.find(it => this.options.picture(it).key === key);
-    if (!item) return;
-    const p = this.options.picture(item);
+    const p = this.descriptions[this.positions.get(key)];
+    if (!p) return;
     this.opened = key;
     this.viewer.show({src: p.full || p.src, name: this.options.names === false ? '' : p.name || '', note: p.note || ''});
   }
@@ -341,8 +447,8 @@ export class Gallery {
   }
 
   neighbour(direction) {
-    const at = this.items.findIndex(it => this.options.picture(it).key === this.opened) + direction;
-    if (at >= 0 && at < this.items.length) this.open(this.options.picture(this.items[at]).key);
+    const at = this.positions.get(this.opened) + direction;
+    if (at >= 0 && at < this.items.length) this.open(this.descriptions[at].key);
     else this.close();
   }
 }

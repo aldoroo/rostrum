@@ -44,8 +44,10 @@ export function readQuery(text, vocabulary) {
       if (read.tags.length && read.tagsExclude !== negative) unknown.push(token);
       read.tagsExclude = negative;
       read.tags.push(tags.get(token));
-    } else if (vocabulary.subject && vocabulary.subject.test(token) && !negative) read.subject = token;
-    else unknown.push(token);
+    } else if (vocabulary.subject && vocabulary.subject.test(token) && !negative) {
+      if (read.subject !== null && read.subject !== token) unknown.push(token);
+      else read.subject = token;
+    } else unknown.push(token);
     negative = false;
   }
   if (negative) unknown.push(tokens[tokens.length - 1]);
@@ -72,7 +74,7 @@ export class SelectionLine {
     this.wiping = false;
     this.wipeTimer = 0;
     host.classList.add('rostrum-selection');
-    // поля названі тими самими словами, що й їхні підказки, а розбір запиту описує поле запиту
+    // the fields are named by the words of their tips, the reading of the query describes its field
     const said = `rostrumSaid${++selectionIds}`;
     host.innerHTML = `<div class="rostrum-selection-line"><span class="rostrum-selection-words"></span><input class="rostrum-selection-query" autocomplete="off" spellcheck="false" placeholder="${esc(options.placeholder)}" aria-label="${esc(options.placeholder)}" aria-describedby="${said}"><button type="button" class="rostrum-selection-open" aria-expanded="false"></button></div>` +
       `<div class="rostrum-selection-panel" data-rostrum-popup data-rostrum-hands-off data-rostrum-sharp=".rostrum-selection-line" hidden><div class="rostrum-selection-said" id="${said}"></div><div class="rostrum-selection-list"></div>` +
@@ -153,6 +155,8 @@ export class SelectionLine {
       take.type = 'button';
       take.className = 'rostrum-selection-take';
       take.textContent = item.name;
+      // the query of a preset is kept in data-query: a title under the pointer is taken over by the tips, and a press would read an empty query
+      take.dataset.query = item.text;
       take.title = item.text;
       const count = document.createElement('b');
       count.textContent = item.count === null ? '' : item.count;
@@ -173,7 +177,7 @@ export class SelectionLine {
     this.said.textContent = said === null ? '' : said;
   }
 
-  /* нерозібраний запит позначений рамкою і для читача екрана */
+  /* a query that could not be read is marked with a frame and for a screen reader */
   bad(on) {
     this.query.classList.toggle('rostrum-selection-bad', on);
     if (on) this.query.setAttribute('aria-invalid', 'true');
@@ -241,7 +245,7 @@ export class SelectionLine {
       if (t.closest('.rostrum-selection-drop')) {
         this.options.remove(row.dataset.name);
         this.sync();
-      } else if (t.closest('.rostrum-selection-take') && this.options.take(row.querySelector('.rostrum-selection-take').title)) this.toggle(false);
+      } else if (t.closest('.rostrum-selection-take') && this.options.take(row.querySelector('.rostrum-selection-take').dataset.query)) this.toggle(false);
     }, {signal});
     this.saveButton.addEventListener('click', () => {
       this.nameField.hidden = false;
@@ -265,7 +269,7 @@ export class SelectionLine {
     }, {capture: true, signal});
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !this.panel.hidden) {
-        // фокус із закритої панелі чи поля запиту переходить на кнопку пресетів
+        // focus goes from the closed panel or the query field to the presets button
         const inside = this.host.contains(document.activeElement);
         this.toggle(false);
         if (inside) this.opener.focus({preventScroll: true});

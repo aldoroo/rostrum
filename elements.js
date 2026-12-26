@@ -6,7 +6,7 @@ import {createRostrum} from './index.js';
 import {Stops} from './frame/stops.js';
 import {esc, wallClock} from './lib/util.js';
 
-/* ролі елементів задаються через ElementInternals, без атрибутів, які сайт міг поставити сам */
+/* roles are set through ElementInternals, so the attributes stay free for the site */
 class RostrumObjectElement extends HTMLElement {
   constructor() {
     super();
@@ -14,7 +14,7 @@ class RostrumObjectElement extends HTMLElement {
     this.internals.role = 'group';
   }
 
-  // об'єкт названий своїм заголовком, якщо він є
+  // an object is named by its heading when it has one
   connectedCallback() {
     const head = this.querySelector('h1,h2,h3,h4,h5,h6');
     if (!head) return;
@@ -33,7 +33,8 @@ class RostrumTabElement extends HTMLElement {
   }
 
   connectedCallback() {
-    this.internals.ariaLabel = this.getAttribute('title') || this.getAttribute('name') || '';
+    // the table takes the title off the tab before it moves it, and the move brings the tab here again
+    this.internals.ariaLabel = this.getAttribute('title') || this.dataset.rostrumTitle || this.getAttribute('name') || '';
   }
 }
 
@@ -98,7 +99,7 @@ class RostrumTableElement extends HTMLElement {
     const rail = document.createElement('nav');
     rail.className = 'rostrum-rail';
     rail.innerHTML = names.map(name => `<button type="button" data-tab="${esc(name)}">${esc(titles[name])}</button>`).join('');
-    // назва й смуга вкладок стоять перед столом, тож Tab і читач екрана доходять до них першими
+    // the title and the rail stand before the table, so Tab and a screen reader reach them first
     const railTop = this.getAttribute('rail') === 'top';
     if (railTop) {
       this.top = document.createElement('div');
@@ -111,7 +112,7 @@ class RostrumTableElement extends HTMLElement {
     // the workbench is not where a site starts unless it says so
     const asked = this.getAttribute('start'), known = asked === workbench || names.includes(asked);
     if (asked && !known) console.error(`${wallClock()} rostrum-table: start="${asked}" names no tab, the first one opens`);
-    const {ground, ...extra} = this.extraOptions();
+    const {ground, strings, ...extra} = this.extraOptions();
     this.rostrum = createRostrum({
       frame: this,
       plane,
@@ -130,7 +131,7 @@ class RostrumTableElement extends HTMLElement {
       compactTop: 76,
       workbench,
       titleOf: tab => titles[tab],
-      strings: workbench ? {workbench: titles[workbench]} : {},
+      strings: {...(workbench ? {workbench: titles[workbench]} : {}), ...strings},
       plan: (tab, items) => items.map(el => ({el, lane: Number(el.getAttribute('lane')) || 0, span: Number(el.getAttribute('cols')) || 2,
         level: el.getAttribute('level') || ''})),
       ownKey: el => (el.localName === 'rostrum-object' && el.getAttribute('name')) || '',

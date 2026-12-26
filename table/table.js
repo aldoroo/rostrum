@@ -12,7 +12,7 @@ function axisOf(cells, reaches, cellSize, from, to) {
   const least = Math.min(...cells.map(c => c.at)), most = Math.max(...cells.map(c => c.at)), starts = new Map(), origins = new Map(), ends = new Map();
   let start = 0;
   for (let at = least; at <= most; at++) {
-    const here = cells.filter(c => c.at === at).map(c => reaches[c.tab]).filter(Boolean);
+    const here = cells.filter(c => c.at === at && Object.hasOwn(reaches, c.tab)).map(c => reaches[c.tab]).filter(Boolean);
     const before = Math.max(0, ...here.map(r => -r[from])), after = Math.max(0, ...here.map(r => r[to]));
     starts.set(at, start);
     origins.set(at, start + before);

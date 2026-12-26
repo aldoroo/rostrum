@@ -1,22 +1,29 @@
 /* The parts of the engine that are plain logic and need no browser, run with node --test */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {test} from 'node:test';
 
 import {Arrangement, STANDARD} from '../table/arrangement.js';
 import {Camera, CAMERA_F, MAX_H, MIN_H, projection, RELEASE_MS} from '../camera/camera.js';
-import {layerStyle, TIP_SHAPE} from '../frame/focus.js';
+import {edgeOf, layerStyle, MENU_SHAPE, TIP_SHAPE} from '../frame/focus.js';
 import {flightPath} from '../camera/flight.js';
-import {Recall} from '../draw/fx.js';
+import {Fx, Recall} from '../draw/fx.js';
+import {Lazy} from '../draw/lazy.js';
 import {Pace} from '../scene/pace.js';
+import {Scene} from '../scene/scene.js';
 import {besideBox} from '../frame/popups.js';
-import {dateText, parseRange, readDate, readTime, stepField, sumPeriod, sumRange, weeksOf} from '../controls/calendar.js';
-import {endsOf, placeEnd, snapMinute, stepMinute, windowOf} from '../controls/clock.js';
+import {dateText, parseRange, PeriodPicker, readDate, readTime, stepField, sumPeriod, sumRange, weeksOf} from '../controls/calendar.js';
+import {endsOf, PeriodClock, placeEnd, snapMinute, stepMinute, windowOf} from '../controls/clock.js';
 import {readQuery, writeQuery} from '../controls/selection.js';
+import {barsOf, keptCount, lensWarp, niceStep, readShape, SliderFace} from '../controls/faces.js';
+import {Pager} from '../controls/pager.js';
 import {shareColumns, shareRows} from '../charts/shares.js';
 import '../charts/charts.js';
 import {linesOf, ZONE_COLUMN, ZONE_GAP, ZONE_ROW, zonesOf} from '../table/table.js';
+import {Carry} from '../table/carry.js';
 import {Lanes, lyingOver, measureUnit, reachOf} from '../table/layout.js';
-import {createStore, esc, wheelNotches, wheelPixels} from '../lib/util.js';
+import {Tray} from '../table/tray.js';
+import {createStore, digitsOf, esc, wheelNotches, wheelPixels} from '../lib/util.js';
 import {cleanUrl, frameStats, loafSummary, percentile, profileSummary, sanitize, waitOf, wallClock} from '../lib/diagnose.js';
 import {framePeriod} from '../lib/util.js';
 
@@ -209,6 +216,27 @@ test('the field of a tip keeps closer to its words than the field of a menu, and
   assert.match(tip.maskImage, /#000 24px/);
 });
 
+test('the field of a dropdown reaches a little past the edge it unfolds from, never onto its button', () => {
+  const button = {left: 100, top: 100, right: 180, bottom: 132}, below = {left: 100, top: 140, right: 300, bottom: 260}, above = {left: 100, top: -40, right: 300, bottom: 94};
+  assert.deepEqual(edgeOf(button, below), {side: 'top', at: 134});
+  assert.deepEqual(edgeOf(button, above), {side: 'bottom', at: 100});
+  // a dropdown that stands right at its button stops at the button
+  assert.deepEqual(edgeOf(button, {left: 100, top: 134, right: 300, bottom: 260}), {side: 'top', at: 132});
+  const frame = {left: 100, top: 140, right: 300, bottom: 260};
+  assert.equal(layerStyle(frame, 56, undefined, 1, null, MENU_SHAPE, edgeOf(button, below)).top, '134px');
+  // a list laid over its button and a list opened from code reach a little past the edge they unfold from
+  const over = {left: 100, top: 100, right: 300, bottom: 260};
+  for (const sharp of [button, null]) {
+    assert.equal(layerStyle(over, 56, undefined, 1, null, MENU_SHAPE, edgeOf(sharp, over)).top, '94px');
+    const up = layerStyle(over, 56, undefined, 1, null, MENU_SHAPE, edgeOf(sharp, over, true));
+    assert.equal(parseFloat(up.top) + parseFloat(up.height), 266);
+  }
+  // the frame of a dropdown that opens out of its button reaches past the edge, the field still starts at the edge
+  assert.equal(layerStyle({left: 100, top: 100, right: 300, bottom: 200}, 56, undefined, 1, null, MENU_SHAPE, {side: 'top', at: 140}).top, '140px');
+  // a frame folded back past its edge leaves no field
+  assert.equal(layerStyle({left: 100, top: 100, right: 180, bottom: 132}, 56, undefined, 1, null, MENU_SHAPE, {side: 'top', at: 140}), null);
+});
+
 test('a layer inside an object is written in the coordinates of the object', () => {
   const style = layerStyle({left: 100, top: 200, right: 300, bottom: 260}, 30, {left: 50, top: 50}, 2);
   assert.equal(style.left, '5px');
@@ -352,6 +380,10 @@ test('a tip stands right beside what it speaks about, keeps its side while it fi
   assert.equal(besideBox(nearEdge, tip, {x: 1540, y: 480}, frame).side, 'left');
   const row = {left: 0, right: 1700, top: 300, bottom: 330};
   assert.equal(besideBox(row, tip, {x: 800, y: 315}, frame).side, 'below');
+  // a row of a page header over the frame: the tip stands right under it at the top of the frame
+  const header = {left: 120, right: 1690, top: 4, bottom: 36};
+  const underHeader = besideBox(header, tip, {x: 900, y: 20}, frame);
+  assert.deepEqual([underHeader.side, underHeader.top, underHeader.left], ['below', frame.top, 900 - tip.w / 2]);
   const whole = {left: 0, right: 1700, top: 0, bottom: 900};
   const far = besideBox(whole, tip, {x: 1500, y: 480}, frame);
   assert.deepEqual([far.side, far.left], ['', frame.left]);
@@ -396,6 +428,32 @@ test('the ground of a chart: scales, columns, ticks and the marks of an svg', ()
   assert.equal(frame(120, 100, {left: 10, right: 10, top: 0, bottom: 0}).columnLabels(frame(120, 100, {left: 10, right: 10, top: 0, bottom: 0}).band(20), Array(20).fill('x')).match(/<text/g).length, 1, 'as many as fit');
   assert.equal(legend([{color: 'red', label: 'a'}, {color: 'blue', label: 'b', attrs: 'data-n="b"'}]),
     '<div class="rostrum-chart-legend"><span><span style="background:red"></span>a</span><span data-n="b"><span style="background:blue"></span>b</span></div>');
+});
+
+test('a sight over a canvas mark leaves the mark itself free', () => {
+  const {paintSight} = globalThis.ChartCore, calls = [];
+  const c = {save: () => calls.push(['save']), restore: () => calls.push(['restore']), beginPath() {}, stroke: () => calls.push(['stroke']),
+    fill: () => calls.push(['fill']), moveTo: (x, y) => calls.push(['move', x, y]), lineTo: (x, y) => calls.push(['line', x, y]),
+    arc: (x, y, r) => calls.push(['arc', x, y, r]), globalAlpha: 1};
+  paintSight(c, 100, 50, 4, {color: 'green'});
+  const reach = ([, x, y]) => Math.hypot(x - 100, y - 50), moves = calls.filter(k => k[0] === 'move'), lines = calls.filter(k => k[0] === 'line');
+  assert.equal(moves.length, 4, 'four ticks');
+  assert.ok(moves.every(k => reach(k) > 4 && Math.abs(Math.abs(k[1] - 100) - Math.abs(k[2] - 50)) < 1e-9), 'the ticks are diagonal and start outside the mark');
+  assert.ok(lines.every((k, i) => reach(k) > reach(moves[i])), 'every tick points away from the centre');
+  assert.equal(new Set(moves.map(([, x, y]) => `${Math.sign(x - 100)},${Math.sign(y - 50)}`)).size, 4, 'one tick in each corner');
+  assert.ok(calls.filter(k => k[0] === 'arc').every(k => k[3] > 4), 'the ring stands outside the mark');
+  assert.equal(calls.filter(k => k[0] === 'fill').length, 0, 'nothing is filled over the mark');
+  assert.equal(c.strokeStyle, 'green');
+  assert.deepEqual([calls[0][0], calls.at(-1)[0]], ['save', 'restore'], 'the state of the canvas is given back');
+  calls.length = 0;
+  paintSight(c, 0, 0, 3, {color: 'green', ring: false});
+  assert.equal(calls.filter(k => k[0] === 'arc').length, 0, 'the ring is optional');
+  const {sightMarkup} = globalThis.ChartCore, glyph = sightMarkup({size: 13, color: 'var(--green)'});
+  assert.match(glyph, /^<svg class="rostrum-chart-sight" width="13" height="13"/);
+  assert.equal(glyph.match(/<line /g).length, 4);
+  assert.match(glyph, /stroke="var\(--green\)"/);
+  assert.equal((glyph.match(/<circle /g) || []).length, 1);
+  assert.equal((sightMarkup({color: 'red', ring: false}).match(/<circle /g) || []).length, 0);
 });
 
 test('a pointer reads the same place of a chart at any scale of the camera', () => {
@@ -491,6 +549,9 @@ test('what is typed into the calendar is understood exactly or not at all', () =
   assert.deepEqual(parseRange('-1 рік', now, words), {from: at(2025, 11, 1), to: at(2026, 11, 1)});
   assert.deepEqual(parseRange('вчора', now, words), {from: at(2026, 10, 30), to: at(2026, 10, 31)});
   assert.deepEqual(parseRange('15.12', now, words), {from: at(2025, 12, 15), to: at(2025, 12, 16)}, 'a date to come is the last one that passed');
+  assert.deepEqual(parseRange('31.10 09:00 – 31.10 18:00', now, words), {from: at(2026, 10, 31, 9), to: at(2026, 10, 31, 18, 1)}, 'a range typed at 17:30 may end later today');
+  assert.deepEqual(parseRange('01.11 – 02.11', now, words), {from: at(2025, 11, 1), to: at(2025, 11, 3)}, 'a range of days to come is the last one that passed');
+  assert.deepEqual(parseRange('31.10 18:00', now, words), {from: at(2025, 10, 31, 18), to: at(2025, 10, 31, 18, 1)}, 'a single moment is never one to come');
   for (const wrong of ['', 'щось', '31.02', '32.01', '30.09 – 24.09', '24.09 25:00', '1.2.3 – 4', '-30', '-0 хв', '-30 км', '-30 хв щось']) assert.equal(parseRange(wrong, now, words), null, wrong);
 });
 
@@ -532,55 +593,53 @@ test('the pace of the table falls fast, rises slowly and waits longer after a ri
     return said;
   };
   const pace = new Pace();
-  assert.deepEqual(run(pace, 40, 11), [], 'fewer slow frames than a run change nothing');
-  assert.deepEqual(run(pace, 40, 1), ['lower']);
-  assert.deepEqual(run(pace, 40, 12, {atFloor: true}), ['lite'], 'at the lowest scale the next step is lite');
-  assert.deepEqual(run(pace, 60, 12, {atFloor: true, lite: true}), [], 'nothing is left below lite');
-  run(pace, 16, 299);
-  assert.deepEqual(run(pace, 16, 1), ['raise'], 'a long run of fast frames raises the scale');
-  assert.deepEqual(run(pace, 16, 300, {atTop: true}), [], 'nothing rises past the top');
+  assert.deepEqual(run(pace, 60, 11), [], 'fewer slow frames than a run change nothing');
+  assert.deepEqual(run(pace, 60, 1), ['lower']);
+  assert.deepEqual(run(pace, 60, 12, {atFloor: true}), [], 'nothing is left below the lowest scale');
+  run(pace, 33, 299);
+  assert.deepEqual(run(pace, 33, 1), ['raise'], 'a long run of fast frames raises the scale');
+  assert.deepEqual(run(pace, 33, 300, {atTop: true}), [], 'nothing rises past the top');
 
   const band = new Pace();
-  assert.deepEqual(run(band, 25, 5000), [], 'frames between the limits change nothing');
-  run(band, 16, 299);
-  run(band, 25, 1);
-  assert.deepEqual(run(band, 16, 299), [], 'a frame between the limits starts the run over');
+  assert.deepEqual(run(band, 45, 5000), [], 'frames between the limits change nothing');
+  run(band, 33, 299);
+  run(band, 45, 1);
+  assert.deepEqual(run(band, 33, 299), [], 'a frame between the limits starts the run over');
 
   const paused = new Pace();
-  run(paused, 40, 11);
+  run(paused, 60, 11);
   run(paused, 700, 1);
-  assert.deepEqual(run(paused, 40, 11), [], 'a pause between two movements ends a slow run');
-  run(paused, 40, 11, {busy: true});
-  assert.deepEqual(run(paused, 40, 11), [], 'frames after a long task say nothing');
+  assert.deepEqual(run(paused, 60, 11), [], 'a pause between two movements ends a slow run');
+  run(paused, 60, 11, {busy: true});
+  assert.deepEqual(run(paused, 60, 11), [], 'frames after a long task say nothing');
   assert.deepEqual(new Pace().frame(0), null);
 
   const failing = new Pace();
   failing.rose();
-  assert.deepEqual(run(failing, 40, 12), ['lower']);
-  assert.deepEqual(run(failing, 16, 300), [], 'after a rise that failed one run is not enough');
-  assert.deepEqual(run(failing, 16, 300), ['raise']);
+  assert.deepEqual(run(failing, 60, 12), ['lower']);
+  assert.deepEqual(run(failing, 33, 300), [], 'after a rise that failed one run is not enough');
+  assert.deepEqual(run(failing, 33, 300), ['raise']);
   failing.rose();
-  run(failing, 16, 240, {atTop: true});
-  run(failing, 16, 60, {atTop: true});
-  assert.deepEqual(run(failing, 16, 300), ['raise'], 'a rise that held brings the wait back');
+  run(failing, 33, 240, {atTop: true});
+  run(failing, 33, 60, {atTop: true});
+  assert.deepEqual(run(failing, 33, 300), ['raise'], 'a rise that held brings the wait back');
 
   const capped = new Pace();
   for (let i = 0; i < 8; i++) {
     capped.rose();
-    run(capped, 40, 12);
+    run(capped, 60, 12);
   }
   assert.equal(capped.needed, 4800, 'the wait has a limit');
 
-  const lite = new Pace();
-  assert.deepEqual(run(lite, 33, 300, {lite: true, atFloor: true, mayLeaveLite: true}), ['full'], 'lite that came from slowness can end');
-  assert.deepEqual(run(new Pace(), 33, 300, {lite: true, atTop: true}), [], 'lite of a device stays');
-  assert.deepEqual(run(new Pace(), 33, 300, {lite: true}), ['raise'], 'a device in lite still gets its pixels back');
+  assert.deepEqual(run(new Pace(), 33, 300, {atFloor: true, mayLeaveLite: true}), ['full'], 'lite that came from slowness can end');
+  assert.deepEqual(run(new Pace(), 33, 300, {atTop: true}), [], 'lite of a device stays');
+  assert.deepEqual(run(new Pace(), 33, 300), ['raise'], 'a device in lite still gets its pixels back');
 });
 
 test('the speed of the camera has no steps and the end of a move does not creep', () => {
   const cam = camera();
   cam.jump(5000.4, 3000.7);
-  // кадри екрана на 165 кадрів за секунду, миша дає нове місце рідше, раз на 8 мс
+  // frames of a 165 Hz display, the mouse gives a new place less often, every 8 ms
   let now = 1000, last = cam.x;
   const speeds = [];
   const frame = () => {
@@ -609,7 +668,7 @@ test('the speed of the camera has no steps and the end of a move does not creep'
   assert.deepEqual([cam.x, cam.y], [cam.goalX, cam.goalY]);
   assert.equal(Math.abs((500 - cam.x) % 1), 0, 'the plane rests on a whole pixel');
   assert.deepEqual([cam.vx, cam.vy, cam.vh], [0, 0, 0]);
-  // те, що під курсором, лишається під ним на кожному кадрі зміни висоти
+  // what is under the pointer stays under it on every frame of a change of height
   const under = () => cam.x + (700 - 500) * cam.h / CAMERA_F;
   const kept = under();
   cam.zoomAt(700, 400, cam.goalH * 1.5);
@@ -626,7 +685,7 @@ test('a standing camera starts at once and a camera under way is pushed far less
   let now = 1000;
   for (let i = 0; i < 5; i++) cam.step(now += 6);
   assert.ok(cam.y - 3000 > 24, `a turn of the wheel moved the camera ${(cam.y - 3000).toFixed(1)} px in 30 ms`);
-  // наступний поворот колеса застає камеру в русі, і швидкість росте лише на третину
+  // the next turn of the wheel finds the camera moving, and the speed grows only by a third
   for (let i = 0; i < 4; i++) cam.step(now += 6);
   const before = cam.vy;
   cam.moveTo(cam.goalX, cam.goalY + 120);
@@ -636,20 +695,20 @@ test('a standing camera starts at once and a camera under way is pushed far less
 test('late frames mixed with good ones lower the table and the step down is taken from how late they were', () => {
   const said = (pace, gaps, where = {}) => gaps.map(gap => pace.frame(gap, where)).filter(Boolean);
   const every = (count, ...gaps) => Array.from({length: count}, (_, i) => gaps[i % gaps.length]);
-  assert.deepEqual(said(new Pace(), every(46, 40, 16)), ['lower'], 'every second frame late is a slow table');
-  assert.deepEqual(said(new Pace(), every(44, 40, 16)), [], 'and it takes about twice as many frames as a run of late ones');
-  assert.deepEqual(said(new Pace(), every(4000, 40, 16, 16, 16)), [], 'one late frame in four changes nothing');
+  assert.deepEqual(said(new Pace(), every(46, 60, 33)), ['lower'], 'every second frame late is a slow table');
+  assert.deepEqual(said(new Pace(), every(44, 60, 33)), [], 'and it takes about twice as many frames as a run of late ones');
+  assert.deepEqual(said(new Pace(), every(4000, 60, 33, 33, 33)), [], 'one late frame in four changes nothing');
 
   const step = gap => {
     const pace = new Pace();
     said(pace, every(12, gap));
     return pace.step;
   };
-  assert.equal(step(31), 0.8, 'frames a little late take the usual step');
-  assert.ok(Math.abs(step(40) - Math.sqrt(20 / 40)) < 1e-9, 'the render scale goes with the root of the time');
+  assert.equal(step(51), 0.8, 'frames a little late take the usual step');
+  assert.ok(Math.abs(step(80) - Math.sqrt(38 / 80)) < 1e-9, 'the render scale goes with the root of the time');
   assert.equal(step(200), 0.5, 'one step never takes more than half');
   const mixed = new Pace();
-  said(mixed, every(48, 80, 16));
+  said(mixed, every(48, 160, 33));
   assert.equal(mixed.step, 0.5, 'the good frames between the late ones do not make them look faster');
 });
 
@@ -663,26 +722,26 @@ test('the limits of a slow frame follow a display slower than 60 frames a second
     return said;
   };
   const remote = new Pace();
-  // віддалений робочий стіл дає кадр раз на 31,25 мс, з поодиноким довгим кадром серед них
+  // a remote desktop gives a frame every 31.25 ms, with a lone long one among them
   assert.equal(remote.display([...Array(23).fill(31.25), 90]), true);
   assert.equal(remote.period, 31.25);
   assert.ok(Math.abs(remote.scale - 1.875) < 1e-9, `scale ${remote.scale}`);
   assert.deepEqual(run(remote, 31.25, 300), ['raise'], 'every frame of the display is fast, none is slow');
-  assert.deepEqual(run(remote, 70, 12), ['lower'], 'a frame that misses the display is still slow');
+  assert.deepEqual(run(remote, 100, 12), ['lower'], 'a frame that misses the display is still slow');
   assert.equal(remote.display(Array(24).fill(32)), false, 'a display a little slower changes nothing');
   assert.ok(Math.abs(remote.scale - 1.875) < 1e-9, `scale ${remote.scale}`);
 
   const sixty = new Pace();
   assert.equal(sixty.display(Array(24).fill(1000 / 60)), false);
   assert.equal(sixty.scale, 1);
-  assert.deepEqual(run(sixty, 40, 12), ['lower'], 'the limits of 60 frames a second stay');
-  // на частішому екрані межі стискаються до двох третин, кадр у два чи три такти 165 Гц ще не повільний, у чотири вже так
+  assert.deepEqual(run(sixty, 60, 12), ['lower'], 'the limits of 60 frames a second stay');
+  // on a faster display the limits shrink to two thirds
   for (const period of [1000 / 144, 1000 / 165, 1000 / 240]) {
     const fast = new Pace();
     assert.equal(fast.display(Array(24).fill(period)), true);
     assert.ok(Math.abs(fast.scale - 2 / 3) < 1e-9, `scale ${fast.scale}`);
-    assert.deepEqual(run(fast, 18.2, 600, {atTop: true}), [], 'a frame under 20 ms is not slow on a fast display');
-    assert.deepEqual(run(fast, 24.2, 12), ['lower'], 'a frame over 20 ms is slow on a fast display');
+    assert.deepEqual(run(fast, 32, 600, {atTop: true}), [], 'a frame under 33 ms is not slow on a fast display');
+    assert.deepEqual(run(fast, 36, 12), ['lower'], 'a frame over 34 ms is slow on a fast display');
   }
   const unknown = new Pace();
   assert.equal(unknown.display([]), false);
@@ -812,6 +871,56 @@ test('a box of a distribution draws its whisker, its body between the quartiles 
   assert.ok(box({x: 0, w: 4, lo: 5, q1: 5, mid: 5, q3: 6, hi: 5, color: 'red'}).includes('height="0.00"'));
 });
 
+test('a shape slider counts what it keeps, a bin cut in part counts its share', () => {
+  const counts = [10, 20, 30, 40];
+  assert.equal(keptCount(counts, 0, 1, 0.5, 1), 70);
+  assert.equal(keptCount(counts, 0, 1, 0.625, 1), 55);
+  assert.equal(keptCount(counts, 0, 1, 0, 1), 100);
+  assert.equal(keptCount(counts, 0, 1, 0.3, 0.3), 0);
+  assert.deepEqual(readShape(' 1, 2 3,4 '), [1, 2, 3, 4]);
+  assert.equal(readShape(''), null);
+  assert.throws(() => readShape('1 two 3'), /not a list of counts/);
+  assert.throws(() => readShape('1 -2'), /not a list of counts/);
+});
+
+test('bins finer than the pixels are joined into bars of their mean, and a cut on a bin edge counts exactly', () => {
+  // one bin for every step of a slider from 0 to 1 by 0.001: a cut on a step keeps whole bins
+  const counts = Array.from({length: 1000}, (_, i) => (i < 500 ? 7 : 1));
+  for (const cut of [0.3, 0.5, 0.735, 0.999]) assert.equal(Math.round(keptCount(counts, 0, 1, cut, 1)), counts.slice(Math.round(cut * 1000)).reduce((s, n) => s + n, 0), String(cut));
+  // 1000 bins in 144 bars: every bin is in one bar, a bar of seven bins and one of six stand as high, as high as a bar of the common width holds
+  const bars = barsOf(counts, 144), wide = 1000 / 144, near = (x, y) => Math.abs(x - y) < 1e-9;
+  assert.equal(bars.length, 144);
+  assert.equal(bars[0].from, 0);
+  assert.equal(bars.at(-1).to, 1000);
+  assert.ok(bars.every((bar, i) => i === 0 || bar.from === bars[i - 1].to));
+  assert.ok(bars.filter(bar => bar.to <= 500).every(bar => near(bar.level, 7 * wide)) && bars.filter(bar => bar.from >= 500).every(bar => near(bar.level, wide)));
+  // as many bins as fit stay bins
+  assert.deepEqual(barsOf([3, 4], 10), [{from: 0, to: 1, level: 3}, {from: 1, to: 2, level: 4}]);
+});
+
+test('a lens spreads the marks near the focus and closes up the rest evenly, the focus and the ends stay put', () => {
+  for (const focus of [0, 0.004, 0.03, 0.5, 0.97, 1]) {
+    const lens = lensWarp(focus, 0.05);
+    assert.ok(Math.abs(lens.at(0)) < 1e-9 && Math.abs(lens.at(1) - 1) < 1e-9 && Math.abs(lens.at(focus) - focus) < 1e-9, `ends and focus at ${focus}`);
+    let last = -1, least = Infinity;
+    for (let i = 0; i <= 1000; i++) {
+      const u = i / 1000, x = lens.at(u);
+      assert.ok(x >= last - 1e-12, `the marks keep their order at ${focus}`);
+      last = x;
+      least = Math.min(least, lens.grow(u));
+    }
+    // no stretch of the ruler bunches up: the closest marks stand at least half as far apart as without the lens
+    assert.ok(least > 0.5, `nothing bunches up at ${focus}: ${least}`);
+  }
+  assert.ok(lensWarp(0.5, 0.05).grow(0.5) > 2.5, 'the middle of the lens spreads the marks');
+  // at an end there is no room to spread toward it, that side is left as it is
+  assert.ok(Math.abs(lensWarp(0.004, 0.05).grow(0.002) - 1) < 0.1);
+});
+
+test('the marks of a ruler step by one, two or five times a power of ten', () => {
+  assert.deepEqual([0.013, 0.03, 0.4, 7, 13, 260, 900].map(niceStep), [0.01, 0.02, 0.5, 5, 10, 200, 1000]);
+});
+
 test('a wheel turns by notches, whether it counts in pixels or in lines', () => {
   const notch = wheelNotches();
   // a touchpad sends small steps, their sum makes one notch down
@@ -827,4 +936,252 @@ test('a wheel turns by notches, whether it counts in pixels or in lines', () => 
 
 test('the lens is one string for the camera and the scene', () => {
   assert.equal(projection(10, 20, CAMERA_F, 0.5), `translate(10px,20px) perspective(${CAMERA_F}px) translate3d(0,0,0px) rotateX(0.5rad)`);
+});
+
+/* runs work with requestAnimationFrame held in hand, tick(now) gives the frame everybody asked for and says how many did */
+function withFrames(work) {
+  const {requestAnimationFrame: ask, cancelAnimationFrame: cancel} = globalThis;
+  let asked = new Map(), id = 0;
+  globalThis.requestAnimationFrame = run => {
+    asked.set(++id, run);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = which => asked.delete(which);
+  try {
+    return work(now => {
+      const runs = [...asked.values()];
+      asked = new Map();
+      runs.forEach(run => run(now));
+      return runs.length;
+    });
+  } finally {
+    Object.assign(globalThis, {requestAnimationFrame: ask, cancelAnimationFrame: cancel});
+  }
+}
+
+test('a table that closes runs what waits in its order, a failed piece is reported and stops nobody', async () => {
+  globalThis.document = {hidden: false};
+  const said = [], errors = [], lazy = new Lazy({isCalm: false, flight: null, listen() {}, report: (what, error) => errors.push(`${what}: ${error.message}`)});
+  lazy.later('a', () => said.push('a'));
+  lazy.later('b', () => {
+    throw new Error('no canvas');
+  });
+  const turn = lazy.turn().then(() => said.push('turn')), drained = lazy.drained().then(() => said.push('drained'));
+  lazy.later('c', () => said.push('c'));
+  lazy.stop();
+  assert.deepEqual(said, ['a', 'c'], 'drawing runs before the table is gone');
+  const late = new Promise((_, reject) => setTimeout(() => reject(new Error('a promise of a closed table never settled')), 1000).unref());
+  await Promise.race([Promise.all([turn, drained, lazy.turn(), lazy.drained()]), late]);
+  assert.deepEqual(errors, ['lazy: no canvas']);
+  lazy.later('d', () => said.push('d'));
+  assert.equal(said.at(-1), 'd', 'after that nothing waits');
+  delete globalThis.document;
+});
+
+test('a scene stopped during a draw asks for no more frames', () => withFrames(tick => {
+  let kept = 1;
+  const scene = Object.assign(Object.create(Scene.prototype), {waiting: {}, looks: 0, frame: 0, canvas: {remove() {}}, drawBegan: 0,
+    gl: {TIMEOUT_EXPIRED: 1, clientWaitSync: () => 1, deleteSync: () => { kept -= 1; }, getExtension: () => null}});
+  scene.watch();
+  assert.equal(tick(0), 1);
+  scene.stop();
+  tick(16);
+  assert.equal(tick(32), 0, 'the watch over the draw ends with the scene');
+  assert.equal(kept, 0, 'the sync of the draw is let go');
+}));
+
+/* tables and cells as the effects see them */
+const fakeCell = (text, log) => ({textContent: text, animate: () => log.push(`flash ${text}`)});
+const fakeTable = (log, ...rows) => {
+  const made = rows.map(texts => ({children: texts.map(text => fakeCell(text, log)), animate: () => log.push(`row ${texts.join(' ')}`)}));
+  return {querySelectorAll: () => made};
+};
+const effects = (log, extra = {}) => Object.assign(Object.create(Fx.prototype), {seen: new Recall(1000), cells: new Recall(1000), places: null,
+  digits: {settle() {}, run: (cell, _delay, _ms, before) => log.push(`${before} to ${cell.textContent}`)}, ...extra});
+
+test('rows that begin alike are compared each with itself', () => {
+  const log = [], fx = effects(log, {tableKey: () => 't'});
+  const draw = (...rows) => {
+    log.length = 0;
+    fx.table(fakeTable(log, ...rows), 0, false);
+    return [...log];
+  };
+  const rows = [['12:00', '100', 'a'], ['12:00', '200', 'b'], ['12:01', '300', 'c']];
+  draw(...rows);
+  assert.deepEqual(draw(...rows), [], 'the same rows again show no change');
+  assert.deepEqual(draw(rows[0], ['12:00', '250', 'b'], rows[2]), ['200 to 250', 'flash 250'], 'a change shows in its own row');
+  assert.deepEqual(draw(rows[0], ['12:00', '250', 'b'], rows[2], ['12:02', '1', 'd']), ['row 12:02 1 d'], 'a new row still flashes');
+});
+
+test('rows put into a standing table look for the place of their table once', () => {
+  let looked = 0;
+  const table = {}, owner = {querySelectorAll: () => {
+    looked += 1;
+    return [{}, table];
+  }};
+  const element = {closest: name => (name === 'table' ? table : name === '.rostrum-on-table' ? owner : null)};
+  Object.assign(table, element);
+  const fx = effects([], {rostrum: {keyOf: () => 'tab|object'}, drawn: new WeakSet(), places: new Map()});
+  assert.equal(fx.tableKey(table), 't|tab|object||1');
+  fx.seen.set(fx.tableKey(table), 1);
+  for (let i = 0; i < 200; i++) assert.equal(fx.isNewPlace({...element, tagName: 'TR'}), false);
+  assert.equal(looked, 1);
+  fx.places = null;
+  fx.tableKey(table);
+  fx.tableKey(table);
+  assert.equal(looked, 3, 'outside a flush the page may have changed, nothing is kept');
+});
+
+test('what the effects remember of the charts has a limit', () => {
+  globalThis.MutationObserver = class {
+    observe() {}
+  };
+  const fx = new Fx(/** @type {any} */ ({options: {fx: {}}, plane: {}}), /** @type {any} */ ({}));
+  for (let i = 0; i < 5000; i++) {
+    fx.pictures.set(`c|${i}`, {});
+    fx.animatedAt.set(`c|${i}`, i);
+  }
+  assert.ok(fx.pictures.size <= 1000 && fx.animatedAt.size <= 1000, `${fx.pictures.size} charts`);
+  delete globalThis.MutationObserver;
+});
+
+test('a tip the page keeps shows the new data after a redraw', () => {
+  const tip = {parentElement: {clientWidth: 900}, style: {}, offsetWidth: 40, innerHTML: '',
+    dataset: new Proxy({}, {set: (kept, key, value) => Reflect.set(kept, key, String(value))})};
+  const band = {w: 10, n: 10, at: i => i * 10, mid: i => i * 10 + 5};
+  const drawn = rows => {
+    const svg = {querySelector: () => null, getBoundingClientRect: () => ({left: 0, top: 0, width: 100, height: 100})};
+    globalThis.ChartCore.bandHover(svg, tip, {W: 100, L: 0, band, html: i => `column ${i}: ${rows[i]}`});
+    svg.onmousemove({clientX: 35, clientY: 5});
+    return tip.innerHTML;
+  };
+  assert.equal(drawn([1, 2, 3, 4, 5]), 'column 3: 4');
+  assert.equal(drawn([10, 20, 30, 40, 50]), 'column 3: 40');
+});
+
+test('a count of a page that is no number leaves the one in use', () => {
+  const pager = Object.assign(Object.create(Pager.prototype), {most: 1000, counts: [50, 100], perPage: 75});
+  assert.deepEqual(['', 'abc', '0', '-5', '120', '99999', 1.4].map(count => pager.clamp(count)), [75, 75, 75, 75, 120, 1000, 1]);
+});
+
+test('a slider shows the digits of its step, with step any enough for a thousandth of its range', () => {
+  assert.deepEqual([1, '0.5', '0.001', 10, '1e-7', 'any', '1.25E-4', '0.003e2'].map(step => digitsOf(step)), [0, 1, 3, 0, 7, 3, 6, 1]);
+  assert.deepEqual([0.02, 1, 100, 5000, 0].map(range => digitsOf('any', range)), [5, 3, 1, 0, 3]);
+});
+
+test('an object carried to the edge drifts and a slider glides by time, whatever the display', () => {
+  Object.assign(globalThis, {innerWidth: 1000, innerHeight: 800});
+  const drifted = hz => withFrames(tick => {
+    const camera = {x: 0, y: 0, jump(x, y) { Object.assign(this, {x, y}); }, apply() {}};
+    const carry = Object.assign(Object.create(Carry.prototype), {rostrum: {camera}, followMove() {},
+      moving: {onLens: false, last: {clientX: 1000, clientY: 400}, drift: 0, driftAt: 0}});
+    carry.drift(0);
+    for (let i = 1; i <= hz; i++) tick(i * 1000 / hz);
+    return camera.x;
+  });
+  assert.ok(Math.abs(drifted(60) - 1080) < 1, `${drifted(60)} px in a second at 60 Hz`);
+  assert.ok(Math.abs(drifted(165) - 1080) < 1, `${drifted(165)} px in a second at 165 Hz`);
+
+  globalThis.matchMedia = () => /** @type {any} */ ({matches: false});
+  const glided = hz => withFrames(tick => {
+    const face = Object.assign(Object.create(SliderFace.prototype), {shown: [0], glide: 0, glideAt: 0, inputs: [{min: '0', max: '100', value: '100'}],
+      host: {hasAttribute: () => false}, canvas: {width: 10}, paint() {}});
+    face.update();
+    tick(1000);
+    const first = face.shown[0];
+    for (let i = 1; i <= hz / 10; i++) {
+      // the page writes the value again on every frame, the glide goes on
+      face.update();
+      tick(1000 + i * 1000 / hz);
+    }
+    return [first, face.shown[0]];
+  });
+  assert.equal(Math.round(glided(60)[0]), 30, 'the first step is that of one frame');
+  assert.ok(Math.abs(glided(60)[1] - glided(160)[1]) < 0.1, `${glided(60)[1]} and ${glided(160)[1]} after a tenth of a second`);
+  delete globalThis.matchMedia;
+  delete globalThis.innerWidth;
+  delete globalThis.innerHeight;
+});
+
+test('a scale set just before the table closes is saved', () => {
+  let saved = 0;
+  const carry = Object.assign(Object.create(Carry.prototype), {scaleTimer: 0, keepScale: null, cancel() {}, readout() {},
+    rostrum: {tab: 'a', collect() {}, tray: {refresh() {}}, arrangement: () => ({save: () => { saved += 1; }}), redraw() {}}});
+  carry.scale({writeScale() {}}, 1.2);
+  carry.stop();
+  assert.equal(saved, 1);
+  carry.stop();
+  assert.equal(saved, 1, 'and only once');
+});
+
+test('the menu of an object follows it for as long as it slides', () => withFrames(tick => {
+  Object.assign(globalThis, {innerWidth: 1000, innerHeight: 800});
+  let x = 0;
+  const el = {isConnected: true, offsetWidth: 100, getBoundingClientRect: () => ({left: x, right: x + 100, top: 20, bottom: 220})};
+  const drawer = {dataset: {}, style: {}, offsetWidth: 100, offsetHeight: 100};
+  const tray = Object.assign(Object.create(Tray.prototype), {under: null, open: {el}, drawer, idle: 0, frame: 0, rostrum: {focus: {run() {}}}});
+  tray.tick();
+  for (let i = 1; i <= 60; i++) {
+    x = i;
+    tick(i);
+  }
+  assert.equal(drawer.style.left, `${60 + 100 + 14}px`);
+  let still = 0;
+  while (tick(0)) still += 1;
+  assert.ok(still > 0 && still <= 30, `${still} frames after the object stood still`);
+  delete globalThis.innerWidth;
+  delete globalThis.innerHeight;
+}));
+
+test('a day whose hours did not load is asked for again only when the calendar opens anew', async () => {
+  const asked = [], failed = [], clock = Object.assign(Object.create(PeriodClock.prototype), {hours: new Map(), draw() {}, options: {loaded() {},
+    failed: error => failed.push(error.message), loadHours: day => {
+      asked.push(day);
+      return Promise.reject(new Error('503'));
+    }}});
+  const drawn = async times => {
+    for (let i = 0; i < times; i++) {
+      clock.want(0);
+      await new Promise(setImmediate);
+    }
+    return [asked.length, failed.length];
+  };
+  assert.deepEqual(await drawn(20), [1, 1], 'twenty draws over a failing server ask once and say it once');
+  assert.equal(clock.hoursOf(0), null);
+  clock.askAgain();
+  assert.deepEqual(await drawn(5), [2, 2]);
+  clock.forget();
+  assert.deepEqual(await drawn(5), [3, 3]);
+});
+
+test('of two refreshes of a calendar the later one stays, whichever answers last', async () => {
+  const answers = [], picker = Object.assign(Object.create(PeriodPicker.prototype), {asked: 0, clock: null, panel: {hidden: true}, drawLine() {},
+    options: {bar: 'n', load: () => new Promise(resolve => answers.push(resolve))}});
+  const first = picker.refresh(), second = picker.refresh();
+  answers[1]({buckets: [{t: 0, values: {n: 2}}]});
+  answers[0]({buckets: [{t: 0, values: {n: 1}}]});
+  await Promise.all([first, second]);
+  assert.equal(picker.buckets.get(0).values.n, 2);
+});
+
+test('the engine is written in one language', () => {
+  const root = new URL('../', import.meta.url), found = [];
+  for (const file of fs.readdirSync(root, {recursive: true, encoding: 'utf8'})) {
+    if (/^node_modules/.test(file) || /^tests.*\.mjs$/.test(file) || !/\.(js|css|html|md|json|py|mjs)$/.test(file)) continue;
+    fs.readFileSync(new URL(file.replaceAll('\\', '/'), root), 'utf8').split('\n').forEach((line, i) => {
+      if (/\p{Script=Cyrillic}/u.test(line)) found.push(`${file}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});
+
+test('the site names every file of the engine and the package gives every optional module', () => {
+  const root = new URL('../', import.meta.url), text = name => fs.readFileSync(new URL(name, root), 'utf8');
+  const files = fs.readdirSync(root, {recursive: true, encoding: 'utf8'}).map(file => file.replaceAll('\\', '/'))
+    .filter(file => /\.(js|css)$/.test(file) && !/^(demo|site|tests|node_modules)\//.test(file));
+  assert.deepEqual([...text('site/site.js').matchAll(/^ {2}\['([^']+)', '(?:engine|optional|style)'/gm)].map(found => found[1]).sort(), files.sort());
+  const given = Object.values(JSON.parse(text('package.json')).exports).map(file => file.slice(2));
+  const documented = [...text('README.md').matchAll(/^\| [^|]+ \| `([^`]+\.js)` \|/gm)].map(found => found[1]);
+  assert.ok(documented.length > 10, 'the table of the modules is found');
+  assert.deepEqual(documented.filter(file => !given.includes(file)), []);
 });

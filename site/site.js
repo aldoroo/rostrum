@@ -5,57 +5,62 @@ import {CAMERA_F} from '../camera/camera.js';
 import {Facet} from '../controls/facet.js';
 import {Lookup} from '../controls/lookup.js';
 import {PeriodPicker} from '../controls/calendar.js';
+import {wallClock} from '../lib/util.js';
 
-// every file of the engine with its size, counted from the repository
+// every file of the engine, its size is counted from the file itself, see countModules
 const MODULES = [
-  ['index.js', 1113, 47.2, 'engine', 'createRostrum, the engine object and its options'],
-  ['scene/scene.js', 961, 46.2, 'engine', 'the WebGL table, its lighting and adaptive resolution'],
-  ['lib/diagnose.js', 829, 40.2, 'optional', 'built-in profiler for diagnosing slow machines'],
-  ['controls/calendar.js', 789, 35.3, 'optional', 'date range picker with typed digits and a calendar'],
-  ['rostrum.css', 683, 78.7, 'style', 'engine styles: design tokens, frame UI and controls'],
-  ['controls/controls.js', 545, 24.8, 'engine', 'restyled native inputs: sliders, switches, selects, segmented controls'],
-  ['charts/charts.js', 508, 23.1, 'optional', 'chart helpers, glass bars and animated transitions'],
-  ['draw/fx.js', 427, 20.1, 'engine', 'entrance animations and change detection for updates'],
-  ['controls/unfold.js', 394, 18.6, 'optional', 'table rows that expand into detail cards'],
-  ['table/object.js', 363, 15.2, 'engine', 'a single object: its position, size and scale'],
-  ['camera/camera.js', 351, 11.1, 'engine', 'spring-based camera'],
-  ['pictures/gallery.js', 348, 16.9, 'optional', 'image gallery with pagination and multi-select'],
-  ['camera/input.js', 337, 14.8, 'engine', 'wheel, keyboard and drag input'],
-  ['controls/clock.js', 321, 13.1, 'optional', 'time-of-day sliders for the date range picker'],
-  ['table/carry.js', 312, 11.4, 'engine', 'moving and resizing objects'],
-  ['table/tray.js', 308, 13.5, 'engine', 'object menu'],
-  ['frame/popups.js', 304, 15.2, 'engine', 'popups and chart point tooltips'],
-  ['frame/maps.js', 303, 13.8, 'engine', 'map of the table and minimap of the current tab'],
-  ['controls/selection.js', 275, 11.3, 'optional', 'text filter bar with saved presets'],
-  ['table/workbench.js', 209, 7.8, 'engine', 'workbench tab for copies of objects'],
-  ['frame/stops.js', 186, 7.0, 'optional', 'jump bar for the objects of the current tab'],
-  ['frame/focus.js', 184, 8.4, 'engine', 'focus-pull blur around popups'],
-  ['elements.js', 181, 7.5, 'optional', 'custom elements for an HTML-only setup'],
-  ['controls/pager.js', 179, 8.1, 'optional', 'pagination control'],
-  ['controls/lookup.js', 176, 7.4, 'optional', 'autocomplete field for exact values'],
-  ['draw/writing.js', 154, 5.9, 'engine', 'typed-out text effect'],
-  ['table/neighbours.js', 147, 6.3, 'engine', 'showing and preparing neighbouring tabs'],
-  ['draw/lazy.js', 136, 4.2, 'engine', 'frame-budgeted rendering while the camera moves'],
-  ['frame/settings.js', 132, 7.7, 'engine', 'settings menu: snapshots, flight, maps'],
-  ['controls/popup.js', 116, 6.6, 'engine', 'shared dropdown list for selects, pagers and menus'],
-  ['lib/blackbox.js', 113, 4.0, 'engine', 'crash recorder that keeps recent events across sessions'],
-  ['scene/pace.js', 106, 4.7, 'engine', 'adaptive resolution logic'],
-  ['lib/util.js', 92, 3.9, 'engine', 'shared helpers'],
-  ['draw/updates.js', 87, 3.5, 'engine', 'loading indicator for objects being refreshed'],
-  ['draw/digits.js', 78, 2.9, 'engine', 'animated number transitions'],
-  ['table/arrangement.js', 77, 2.6, 'engine', 'saved layouts and snapshots'],
-  ['table/layout.js', 76, 2.6, 'engine', 'default layout in two-column lanes'],
-  ['pictures/enlarge.js', 66, 2.9, 'optional', 'lightbox for a single image'],
-  ['controls/facet.js', 64, 2.7, 'optional', 'toggle filter with a count'],
-  ['table/surfaces.js', 59, 3.1, 'engine', 'object discovery and stable keys'],
-  ['table/table.js', 57, 2.7, 'engine', 'grid of tabs on the table'],
-  ['controls/menu.js', 54, 2.3, 'optional', 'dropdown menu for buttons'],
-  ['camera/flight.js', 53, 2.2, 'engine', 'fly-to animation between tabs'],
-  ['scene/emitters.js', 51, 2.4, 'engine', 'light sources: objects and accents'],
-  ['frame/ground.js', 40, 1.7, 'optional', 'edge gradient behind the tab bar or title'],
-  ['elements.css', 26, 2.0, 'style', 'styles for the title and tab bar of the custom elements'],
-  ['charts/shares.js', 24, 1.8, 'optional', 'proportion bars'],
-].map(([file, lines, kb, kind, role]) => ({file, lines, kb, kind, role}));
+  ['index.js', 'engine', 'createRostrum, the engine object and its options'],
+  ['scene/scene.js', 'engine', 'the WebGL table, its lighting and adaptive resolution'],
+  ['lib/diagnose.js', 'optional', 'built-in profiler for diagnosing slow machines'],
+  ['controls/calendar.js', 'optional', 'date range picker with typed digits and a calendar'],
+  ['rostrum.css', 'style', 'engine styles: design tokens, frame UI and controls'],
+  ['controls/faces.js', 'engine', 'the drawn looks of sliders: lens, shape and scale'],
+  ['controls/scrollbars.js', 'engine', 'drawn scrollbars'],
+  ['controls/dialog.js', 'optional', 'modal questions and messages'],
+  ['controls/controls.js', 'engine', 'restyled native inputs: sliders, switches, selects, segmented controls'],
+  ['charts/charts.js', 'optional', 'chart helpers, glass bars and animated transitions'],
+  ['draw/fx.js', 'engine', 'entrance animations and change detection for updates'],
+  ['controls/unfold.js', 'optional', 'table rows that expand into detail cards'],
+  ['table/object.js', 'engine', 'a single object: its position, size and scale'],
+  ['camera/camera.js', 'engine', 'spring-based camera'],
+  ['pictures/gallery.js', 'optional', 'image gallery with pagination and multi-select'],
+  ['camera/input.js', 'engine', 'wheel, keyboard and drag input'],
+  ['controls/clock.js', 'optional', 'time-of-day sliders for the date range picker'],
+  ['table/carry.js', 'engine', 'moving and resizing objects'],
+  ['table/tray.js', 'engine', 'object menu'],
+  ['frame/popups.js', 'engine', 'popups and chart point tooltips'],
+  ['frame/maps.js', 'engine', 'map of the table and minimap of the current tab'],
+  ['controls/selection.js', 'optional', 'text filter bar with saved presets'],
+  ['table/workbench.js', 'engine', 'workbench tab for copies of objects'],
+  ['frame/stops.js', 'optional', 'jump bar for the objects of the current tab'],
+  ['frame/focus.js', 'engine', 'focus-pull blur around popups'],
+  ['elements.js', 'optional', 'custom elements for an HTML-only setup'],
+  ['controls/pager.js', 'optional', 'pagination control'],
+  ['controls/lookup.js', 'optional', 'autocomplete field for exact values'],
+  ['draw/writing.js', 'engine', 'typed-out text effect'],
+  ['table/neighbours.js', 'engine', 'showing and preparing neighbouring tabs'],
+  ['draw/lazy.js', 'engine', 'frame-budgeted rendering while the camera moves'],
+  ['frame/settings.js', 'engine', 'settings menu: snapshots, flight, maps'],
+  ['controls/popup.js', 'engine', 'shared dropdown list for selects, pagers and menus'],
+  ['lib/blackbox.js', 'engine', 'crash recorder that keeps recent events across sessions'],
+  ['scene/pace.js', 'engine', 'adaptive resolution logic'],
+  ['lib/util.js', 'engine', 'shared helpers'],
+  ['draw/updates.js', 'engine', 'the light on objects whose data are on their way'],
+  ['draw/holds.js', 'engine', 'opening a tab whose data arrive piece by piece'],
+  ['draw/digits.js', 'engine', 'animated number transitions'],
+  ['table/arrangement.js', 'engine', 'saved layouts and snapshots'],
+  ['table/layout.js', 'engine', 'default layout in two-column lanes'],
+  ['pictures/enlarge.js', 'optional', 'lightbox for a single image'],
+  ['controls/facet.js', 'optional', 'toggle filter with a count'],
+  ['table/surfaces.js', 'engine', 'object discovery and stable keys'],
+  ['table/table.js', 'engine', 'grid of tabs on the table'],
+  ['controls/menu.js', 'optional', 'dropdown menu for buttons'],
+  ['camera/flight.js', 'engine', 'fly-to animation between tabs'],
+  ['scene/emitters.js', 'engine', 'light sources: objects and accents'],
+  ['frame/ground.js', 'optional', 'edge gradient behind the tab bar or title'],
+  ['elements.css', 'style', 'styles for the title and tab bar of the custom elements'],
+  ['charts/shares.js', 'optional', 'proportion bars'],
+].map(([file, kind, role]) => ({file, lines: null, kb: null, kind, role}));
 
 const KINDS = [{id: 'engine', label: 'Engine', mark: 'oklch(84% 0.08 215)'}, {id: 'optional', label: 'Optional', mark: 'oklch(85% 0.09 150)'}, {id: 'style', label: 'Styles', mark: 'oklch(86% 0.09 85)'}];
 const COLUMN = '#8fd3ff';
@@ -90,7 +95,7 @@ window.rostrum = rostrum;
 
 /* ---------- facts of the first tab ---------- */
 $('factModules').textContent = String(MODULES.length);
-$('factLines').textContent = grouped(MODULES.reduce((sum, m) => sum + m.lines, 0));
+$('countRange').max = String(MODULES.length);
 
 /* ---------- live numbers, written into text nodes so the engine does not take them for new content ---------- */
 const liveCells = new Map([...document.querySelectorAll('[data-live]')].map(el => {
@@ -98,36 +103,34 @@ const liveCells = new Map([...document.querySelectorAll('[data-live]')].map(el =
   return [el, el.dataset.live];
 }));
 const frames = [];
-let lastFrame = 0, liveOn = true;
+let lastFrame = 0, liveOn = true, liveFrame = 0, liveTimer = 0;
 const tickFrames = now => {
   if (lastFrame) frames.push(now - lastFrame);
   if (frames.length > FRAMES_KEPT) frames.shift();
   lastFrame = now;
-  requestAnimationFrame(tickFrames);
+  liveFrame = requestAnimationFrame(tickFrames);
 };
-requestAnimationFrame(tickFrames);
 
 const readouts = () => {
-  const {camera, scene} = rostrum, k = camera.scale, recent = frames.slice(-30), mean = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 0;
+  const {camera} = rostrum, scene = rostrum.scene?.gl && rostrum.scene, k = camera.scale, recent = frames.slice(-30), mean = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 0;
   return {
     x: grouped(camera.x),
     y: grouped(camera.y),
     h: (camera.h / CAMERA_F).toFixed(2),
     tab: rostrum.tab,
-    fps: mean ? grouped(1000 / mean) : '0',
+    fps: mean ? grouped(1000 / mean) : 'measuring',
     ratio: scene ? scene.ratio.toFixed(2) : 'no WebGL',
     ratio2: scene ? scene.ratio.toFixed(2) : 'no WebGL',
     speed: grouped(Math.hypot(camera.vx || 0, camera.vy || 0) / k * 1000),
     left: grouped(Math.hypot(camera.goalX - camera.x, camera.goalY - camera.y) / k),
-    emitters: scene ? String(scene.emitterCount) : '0',
+    emitters: scene ? String(scene.emitterCount) : 'no WebGL',
     canvas: scene && scene.canvas ? `${scene.canvas.width} × ${scene.canvas.height}` : 'none',
-    period: scene && scene.pace.period ? scene.pace.period.toFixed(1) : 'measuring',
-    lite: scene && scene.lite ? 'on' : 'off',
+    period: !scene ? 'no WebGL' : scene.pace.period ? scene.pace.period.toFixed(1) : 'measuring',
+    lite: !scene ? 'no WebGL' : scene.lite ? 'on' : 'off',
   };
 };
 
-setInterval(() => {
-  if (!liveOn || document.hidden) return;
+function refreshLive() {
   const now = readouts();
   for (const [el, key] of liveCells) {
     const tab = el.closest('section').id.slice(2);
@@ -136,7 +139,20 @@ setInterval(() => {
   }
   drawFrames();
   followHeight();
-}, LIVE_MS);
+}
+
+function measureLive() {
+  cancelAnimationFrame(liveFrame);
+  clearInterval(liveTimer);
+  lastFrame = 0;
+  frames.length = 0;
+  if (!liveOn || document.hidden || rostrum.abort.signal.aborted) return;
+  liveFrame = requestAnimationFrame(tickFrames);
+  liveTimer = setInterval(refreshLive, LIVE_MS);
+}
+rostrum.listen(document, 'visibilitychange', measureLive);
+rostrum.abort.signal.addEventListener('abort', measureLive, {once: true});
+measureLive();
 
 /* ---------- camera height on a scrubber ---------- */
 const heightRange = $('heightRange');
@@ -175,6 +191,7 @@ const sizesHolder = document.querySelector('#sizes .chart'), sizesTip = globalTh
 sizesHolder.append(sizesTip);
 function drawSizes() {
   const ChartCore = globalThis.ChartCore, plot = $('sizesPlot');
+  if (MODULES.some(m => m.lines == null)) return;
   const rows = [...MODULES].sort((a, b) => b.lines - a.lines).slice(0, shownColumns);
   const value = m => (measure === 'lines' ? m.lines : m.kb), most = Math.max(...rows.map(value));
   const power = 10 ** Math.floor(Math.log10(most / 5)), step = power * [1, 2, 5, 10].find(k => k * power >= most / 5), top = Math.ceil(most / step) * step;
@@ -201,25 +218,28 @@ $('countRange').addEventListener('input', e => {
   shownColumns = Number(e.target.value);
   drawSizes();
 });
-drawSizes();
 
 /* ---------- frames of this page ---------- */
 const framesLine = document.querySelector('#framesPlot polyline'), rhythm = document.querySelector('#framesPlot .rhythm');
 function drawFrames() {
   if (!rostrum.isLive('charts') || frames.length < 2) return;
-  const period = (rostrum.scene && rostrum.scene.pace.period) || 1000 / 60, top = Math.max(period * 3, Math.max(...frames) * 1.15);
+  const period = rostrum.scene?.gl && rostrum.scene.pace.period, top = Math.max(period * 3, Math.max(...frames) * 1.15);
   const at = v => (160 - Math.min(v, top) / top * 150).toFixed(1);
   framesLine.setAttribute('points', frames.map((gap, i) => `${(i * 600 / (FRAMES_KEPT - 1)).toFixed(1)},${at(gap)}`).join(' '));
-  rhythm.setAttribute('y1', at(period));
-  rhythm.setAttribute('y2', at(period));
+  rhythm.style.display = period ? '' : 'none';
+  if (period) {
+    rhythm.setAttribute('y1', at(period));
+    rhythm.setAttribute('y2', at(period));
+  }
   const sorted = [...frames].sort((a, b) => a - b), note = document.querySelector('[data-live="framesNote"]');
-  const text = `median ${sorted[sorted.length >> 1].toFixed(1)} ms · longest ${sorted[sorted.length - 1].toFixed(1)} ms · display ${period.toFixed(1)} ms`;
+  const mid = sorted.length >> 1, median = (sorted[mid] + sorted[(sorted.length - 1) >> 1]) / 2;
+  const text = `median ${median.toFixed(1)} ms · longest ${sorted[sorted.length - 1].toFixed(1)} ms · display ${period ? period.toFixed(1) + ' ms' : '—'}`;
   if (note.firstChild.data !== text) note.firstChild.data = text;
 }
 
 /* ---------- the table of the modules ---------- */
 const facetState = Object.fromEntries(KINDS.map(kind => [kind.id, 'off']));
-const facets = KINDS.map(kind => {
+for (const kind of KINDS) {
   const host = document.createElement('span');
   $('kindFilters').append(host);
   const facet = new Facet(host, {label: kind.label, mark: kind.mark, not: 'not', format: n => String(n), change: state => {
@@ -228,8 +248,7 @@ const facets = KINDS.map(kind => {
     drawModules();
   }});
   facet.show({with: MODULES.filter(m => m.kind === kind.id).length, without: MODULES.filter(m => m.kind !== kind.id).length});
-  return facet;
-});
+}
 // a press on a heading sorts by it, a second turns the order, a third gives the order of the source back
 let sort = null;
 const shownModules = () => {
@@ -237,12 +256,16 @@ const shownModules = () => {
   const rows = MODULES.filter(m => facetState[m.kind] !== 'exclude' && (!wanted.length || wanted.includes(m.kind)));
   if (!sort) return rows;
   const sign = sort.dir === 'asc' ? 1 : -1;
-  return [...rows].sort((a, b) => sign * (typeof a[sort.key] === 'number' ? a[sort.key] - b[sort.key] : String(a[sort.key]).localeCompare(String(b[sort.key]))));
+  return rows.sort((a, b) => {
+    const av = a[sort.key], bv = b[sort.key];
+    if (av == null || bv == null) return Number(av == null) - Number(bv == null);
+    return sign * (typeof av === 'number' ? av - bv : av.localeCompare(bv));
+  });
 };
 for (const th of document.querySelectorAll('#moduleTable th[data-sort]')) {
   th.tabIndex = 0;
   const press = () => {
-    const key = th.dataset.sort, numeric = typeof MODULES[0][key] === 'number', first = numeric ? 'desc' : 'asc';
+    const key = th.dataset.sort, numeric = key === 'lines' || key === 'kb', first = numeric ? 'desc' : 'asc';
     if (!sort || sort.key !== key) sort = {key, dir: first};
     else if (sort.dir === first) sort = {key, dir: first === 'asc' ? 'desc' : 'asc'};
     else sort = null;
@@ -264,16 +287,46 @@ for (const th of document.querySelectorAll('#moduleTable th[data-sort]')) {
 }
 function drawModules() {
   const rows = shownModules();
-  $('moduleRows').innerHTML = rows.map(m => `<tr data-file="${m.file}"><td>${m.file}</td><td>${m.role}</td><td class="n">${grouped(m.lines)}</td><td class="n">${m.kb.toFixed(1)}</td><td>${m.kind}</td></tr>`).join('');
+  $('moduleRows').innerHTML = rows.map(m => `<tr data-file="${m.file}"><td>${m.file}</td><td>${m.role}</td><td class="n">${m.lines == null ? unavailable : grouped(m.lines)}</td><td class="n">${m.kb == null ? unavailable : m.kb.toFixed(1)}</td><td>${m.kind}</td></tr>`).join('');
   countShown(rows);
 }
 function countShown(rows = shownModules()) {
   $('shownFiles').textContent = String(rows.length);
-  $('shownLines').textContent = grouped(rows.reduce((sum, m) => sum + m.lines, 0));
-  $('shownKb').textContent = grouped(rows.reduce((sum, m) => sum + m.kb, 0));
+  const missing = rows.some(m => m.lines == null);
+  $('shownLines').textContent = missing ? unavailable : grouped(rows.reduce((sum, m) => sum + m.lines, 0));
+  $('shownKb').textContent = missing ? unavailable : grouped(rows.reduce((sum, m) => sum + m.kb, 0));
 }
-drawModules();
-void facets;
+
+/* reads every file of the engine and counts its lines and bytes, the largest one stands first */
+let unavailable = '…';
+countShown();
+async function countModules() {
+  const sizes = await Promise.allSettled(MODULES.map(async m => {
+    const answer = await fetch(new URL(`../${m.file}`, import.meta.url), {priority: 'low'});
+    if (!answer.ok) throw new Error(`HTTP ${answer.status} ${answer.statusText}`);
+    const bytes = new Uint8Array(await answer.arrayBuffer());
+    let lines = 0;
+    for (const byte of bytes) if (byte === 10) lines++;
+    return {lines, kb: bytes.length / 1024};
+  }));
+  unavailable = '—';
+  const failed = [];
+  sizes.forEach((result, index) => {
+    const m = MODULES[index];
+    if (result.status === 'fulfilled') Object.assign(m, result.value);
+    else {
+      failed.push(m.file);
+      console.error(`${wallClock()} rostrum site: could not count ${m.file}`, result.reason);
+    }
+  });
+  MODULES.sort((a, b) => b.lines - a.lines);
+  $('factLines').textContent = failed.length ? unavailable : grouped(MODULES.reduce((sum, m) => sum + m.lines, 0));
+  if (failed.length) $('sizesPlot').textContent = $('factLines').title = `Could not count ${failed.join(', ')}`;
+  drawModules();
+  drawSizes();
+}
+if (document.readyState === 'complete') countModules();
+else window.addEventListener('load', countModules, {once: true});
 
 const pointAtModule = file => {
   const row = document.querySelector(`#moduleRows tr[data-file="${CSS.escape(file)}"]`);
@@ -282,9 +335,9 @@ const pointAtModule = file => {
   rostrum.whenCalm().then(() => rostrum.pointAt(row));
 };
 new Lookup($('moduleFind'), {
-  length: 16,
+  length: Math.max(...MODULES.map(m => m.file.length)),
   clean: text => text.trim().toLowerCase(),
-  suggest: text => (text ? MODULES.filter(m => m.file.includes(text)).slice(0, 6).map(m => ({value: m.file, note: `${m.lines} lines`})) : []),
+  suggest: text => (text ? MODULES.filter(m => m.file.includes(text)).slice(0, 6).map(m => ({value: m.file, note: m.lines == null ? unavailable : `${m.lines} lines`})) : []),
   choose: pointAtModule,
   facts: file => {
     const m = MODULES.find(item => item.file === file);
@@ -374,7 +427,7 @@ switchOf('liteSwitch', on => {
   scene.liteByDevice = on || deviceLite;
   scene.resize();
 });
-switchOf('namesSwitch', on => { liveOn = on; });
+switchOf('namesSwitch', on => { liveOn = on; measureLive(); });
 
 /* ---------- popups ---------- */
 const popup = $('popup'), popupButton = $('popupButton');

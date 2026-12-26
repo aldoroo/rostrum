@@ -24,7 +24,7 @@ export class Tray {
     document.body.append(this.notch, this.drawer);
     this.open = null;
     this.under = null;
-    // те, що мало фокус, коли меню відкрили з клавіатури, дістає фокус назад, коли меню закривається
+    // what had focus when the menu was opened from the keyboard gets it back when the menu closes
     this.opener = null;
     this.frame = 0;
     this.idle = 0;
@@ -49,7 +49,7 @@ export class Tray {
       }
     });
     this.drawer.addEventListener('click', e => this.act(e));
-    // стрілки ходять рядками меню, камера стоїть
+    // the arrows walk the rows of the menu, the camera stands
     this.drawer.addEventListener('keydown', e => {
       const items = [...this.drawer.querySelectorAll('button')], at = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
       const next = {ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1}[e.key];
@@ -105,6 +105,7 @@ export class Tray {
     if (this.under) {
       const {left, top} = this.placeOf(this.under.el), place = `${left}px ${top}px`;
       if (this.notch.dataset.place !== place) {
+        this.idle = 0;
         this.notch.dataset.place = place;
         this.notch.style.left = `${left}px`;
         this.notch.style.top = `${top}px`;
@@ -115,6 +116,7 @@ export class Tray {
       const r = this.open.el.getBoundingClientRect(), w = this.drawer.offsetWidth, h = this.drawer.offsetHeight, out = r.right + 14 + w <= innerWidth - 8;
       const left = Math.round(out ? r.right + 14 : Math.max(8, r.right - w - 14)), top = Math.round(Math.max(8, Math.min(innerHeight - h - 8, r.top))), place = `${left}px ${top}px`;
       if (this.drawer.dataset.place !== place) {
+        this.idle = 0;
         this.drawer.dataset.place = place;
         this.drawer.style.left = `${left}px`;
         this.drawer.style.top = `${top}px`;
@@ -130,24 +132,27 @@ export class Tray {
     if (!this.frame && (this.under || this.open)) this.frame = requestAnimationFrame(() => this.tick());
   }
 
-  /* the place of the menu lies across the top of the right rim, a little inside the object and a little outside it */
+  /* the place of the menu lies across the top of the right rim, a little inside the object and a little outside it
+     a neighbour lying over this edge does not hide the menu: the button stands over it, where the menu of the object below belongs */
   placeUnder(e) {
     if (targetOf(e).closest(`${CONTROLS},#rostrumTabMap`)) return null;
-    const el = this.objectAt(e.clientX - 14, e.clientY);
-    if (!el || !this.rostrum.frame.contains(el) || !this.rostrum.keyOf(el)) return null;
-    const {left, top} = this.placeOf(el);
-    return e.clientX >= left - 14 && e.clientX <= left + 14 && e.clientY >= top - 6 && e.clientY <= top + 50 ? el : null;
-  }
-
-  /* the top object at a point, a map or a band waiting unseen over the table does not hide it and what came up over the table does */
-  objectAt(x, y) {
-    const over = `dialog,${this.rostrum.popups.selector}`;
-    for (const found of document.elementsFromPoint(x, y)) {
-      if (found.closest(over)) return null;
-      const el = found.closest('.rostrum-on-table');
-      if (el) return el;
+    for (const el of this.objectsAt(e.clientX - 14, e.clientY)) {
+      if (!this.rostrum.frame.contains(el) || !this.rostrum.keyOf(el)) continue;
+      const {left, top} = this.placeOf(el);
+      if (e.clientX >= left - 14 && e.clientX <= left + 14 && e.clientY >= top - 6 && e.clientY <= top + 50) return el;
     }
     return null;
+  }
+
+  /* the objects at a point from the top one down, a map or a band waiting unseen over the table does not hide them and what came up over the table does */
+  objectsAt(x, y) {
+    const over = `dialog,${this.rostrum.popups.selector}`, found = [];
+    for (const hit of document.elementsFromPoint(x, y)) {
+      if (hit.closest(over)) break;
+      const el = hit.closest('.rostrum-on-table');
+      if (el && !found.includes(el)) found.push(el);
+    }
+    return found;
   }
 
   track(e) {
@@ -200,7 +205,7 @@ export class Tray {
     this.refocus(focused);
   }
 
-  /* дія рядка меню, на якому фокус, щоб після перебудови рядків повернути фокус туди ж */
+  /* the action of the menu row that has focus, so focus can return to it after the rows are built again */
   focusedAct() {
     const el = /** @type {HTMLElement | null} */ (document.activeElement);
     return el && this.drawer.contains(el) ? el.dataset.act || null : null;
@@ -212,7 +217,7 @@ export class Tray {
     (again || /** @type {HTMLElement | null} */ (this.drawer.querySelector('button')))?.focus({preventScroll: true});
   }
 
-  /* рядки зі зміненими словами будуються заново, фокус лишається на тому самому рядку */
+  /* rows whose words changed are built again, focus stays on the same row */
   rebuild() {
     const act = this.focusedAct();
     this.drawer.firstElementChild.innerHTML = '';
@@ -220,7 +225,7 @@ export class Tray {
     this.refocus(act);
   }
 
-  /* відкрите з клавіатури меню бере фокус на перший рядок і повертає його туди, звідки відкрили */
+  /* a menu opened from the keyboard puts focus on its first row and returns it to where the menu was opened from */
   enter(opener) {
     this.opener = opener;
     /** @type {HTMLElement | null} */ (this.drawer.querySelector('button'))?.focus({preventScroll: true});
@@ -295,7 +300,7 @@ export class Tray {
       return;
     }
     this.closeAll();
-    // рядок, натиснутий з клавіатури, несе об'єкт стрілками
+    // a row pressed from the keyboard carries the object with the arrows
     const keys = e.detail === 0;
     if (act === 'move') rostrum.carry.startMove(object, e.clientX, e.clientY, keys);
     else if (act === 'size') rostrum.carry.startSize(object, e.clientX, e.clientY, keys);

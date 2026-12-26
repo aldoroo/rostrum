@@ -17,9 +17,13 @@ export class Pager {
     this.counts = counts;
     this.most = most;
     this.storage = storage;
+    this.report = report;
     this.store = createStore('', report);
     const w = {...WORDS, ...words}, kept = this.remembered(), id = `rostrumPagerCounts${++pagers}`;
-    this.perPage = this.clamp(kept || perPage || counts[0]);
+    if (!Number.isSafeInteger(most) || most < 1) throw new RangeError(`Invalid pager maximum: ${most}`);
+    const initial = kept || perPage || counts[0];
+    if (!Number.isSafeInteger(initial) || initial < 1) throw new RangeError(`Invalid pager page size: ${initial}`);
+    this.perPage = this.clamp(initial);
     this.total = 0;
     this.offset = 0;
     host.classList.add('rostrum-pager');
@@ -40,6 +44,7 @@ export class Pager {
     this.presets.setAttribute('role', 'listbox');
     this.presets.dataset.rostrumPopup = '';
     this.presets.dataset.rostrumAppear = 'own';
+    this.presets.dataset.rostrumCorners = '';
     // the field where the count is typed stays sharp while the menu under it is open
     this.presets.dataset.rostrumSharp = `#${id}Field`;
     this.presets.hidden = true;
@@ -59,8 +64,10 @@ export class Pager {
     this.dress();
   }
 
+  /* a count that is no number leaves the one in use */
   clamp(count) {
-    return Math.max(1, Math.min(this.most, Math.round(Number(count)) || 0)) || this.counts[0];
+    const n = Math.round(Number(count));
+    return Number.isSafeInteger(n) && n >= 1 ? Math.min(this.most, n) : this.perPage;
   }
 
   watchCount() {
@@ -86,7 +93,7 @@ export class Pager {
         this.closePresets();
         this.setPerPage(this.clamp(field.value));
       } else if (e.key === 'Escape') {
-        if (list.hidden) return;
+        if (!this.popup) return;
         e.preventDefault();
         this.closePresets();
       } else if (e.key === 'ArrowDown') {
@@ -113,6 +120,7 @@ export class Pager {
       unfold: () => [...list.querySelectorAll('button')],
       refocus: this.back,
       closed: () => { this.popup = null; },
+      gone: () => list.remove(),
       keys: e => {
         if (e.key !== 'ArrowUp' || list.querySelector('button') !== document.activeElement) return false;
         e.preventDefault();
@@ -127,7 +135,12 @@ export class Pager {
   }
 
   remembered() {
-    return this.storage ? Number(this.store.get(this.storage, 0)) || 0 : 0;
+    if (!this.storage) return 0;
+    const kept = this.store.get(this.storage, undefined);
+    if (kept === undefined) return 0;
+    if (Number.isSafeInteger(kept) && kept > 0) return kept;
+    this.report(`pager.read:${this.storage}`, new RangeError(`Invalid stored page size ${JSON.stringify(kept)}, using the configured count`));
+    return 0;
   }
 
   pageCount() {
@@ -135,9 +148,12 @@ export class Pager {
   }
 
   show({total, offset, perPage = this.perPage}) {
+    if (!Number.isSafeInteger(total) || total < 0) throw new RangeError(`Invalid pager total: ${total}`);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError(`Invalid pager offset: ${offset}`);
+    if (!Number.isSafeInteger(perPage) || perPage < 1) throw new RangeError(`Invalid pager page size: ${perPage}`);
     this.perPage = this.clamp(perPage);
-    this.total = Math.max(0, total | 0);
-    this.offset = Math.max(0, offset | 0);
+    this.total = total;
+    this.offset = offset;
     this.dress();
   }
 
@@ -163,7 +179,8 @@ export class Pager {
   }
 
   setPerPage(count) {
-    this.countField.value = String(count);
+    count = this.clamp(count);
+    if (this.countField) this.countField.value = String(count);
     if (count === this.perPage) return;
     this.perPage = count;
     if (this.storage) this.store.set(this.storage, count);

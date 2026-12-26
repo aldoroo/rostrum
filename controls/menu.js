@@ -12,12 +12,18 @@ export function closeMenu() {
   if (open) open.close();
 }
 
-/** @param {HTMLElement} anchor @param {{head?: string, items: {id: string, label: string, mark?: string}[], choose: (id: string) => void}} menu */
-export function openMenu(anchor, {head = '', items, choose}) {
-  closeMenu();
+/** @param {HTMLElement} anchor @param {{head?: string, items: {id: string, label: string, mark?: string}[], choose: (id: string) => void, look?: 'words' | 'brackets' | 'rule'}} menu
+ *  look: words, the default, rows of words; brackets, the corners of a select that open out of the button; rule, rows on a hairline at the left */
+export function openMenu(anchor, {head = '', items, choose, look = 'words'}) {
+  // a menu open at another button gives way to this one and folds back quickly under it
+  if (open) open.close('other');
   const box = document.createElement('div');
   box.className = 'rostrum-menu';
+  box.style.overflowY = 'auto';
   box.setAttribute('role', 'menu');
+  if (look !== 'words') box.dataset.rostrumLook = look;
+  if (look === 'brackets') box.dataset.rostrumCorners = '';
+  if (look === 'rule') box.dataset.rostrumRail = '';
   // the camera pulls focus to its words and leaves the press inside it to the menu
   box.dataset.rostrumPopup = '';
   box.dataset.rostrumHandsOff = '';
@@ -30,10 +36,11 @@ export function openMenu(anchor, {head = '', items, choose}) {
     closeMenu();
     choose(row.dataset.id);
   });
-  const popup = openPopup(anchor, box, {gap: 6, follow: false, onScroll: 'close', wrap: true, closed: () => {
-    box.remove();
-    if (open === popup) open = null;
-  }});
+  // the rows come out one after another as the menu opens and go back from the last one as it closes
+  const popup = openPopup(anchor, box, {gap: 6, follow: false, onScroll: 'close', wrap: true, unfold: () => [...box.children].filter(el => !el.matches('.rostrum-corner, .rostrum-list-rail')),
+    closed: () => {
+      if (open === popup) open = null;
+    }, gone: () => box.remove()});
   open = popup;
   /** @type {any} */
   const first = box.querySelector('button');

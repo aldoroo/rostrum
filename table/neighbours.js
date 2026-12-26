@@ -25,9 +25,11 @@ export class Neighbours {
     this.readying = 0;
     this.walkingTo = null;
     this.walkTimer = 0;
+    this.stopped = false;
   }
 
   stop() {
+    this.stopped = true;
     clearTimeout(this.walkTimer);
     clearTimeout(this.retryTimer);
     if (this.readying) cancelIdleCallback(this.readying);
@@ -71,11 +73,14 @@ export class Neighbours {
       rostrum.collectTab(tab);
       rostrum.maps.renderTable();
       rostrum.scene.request();
-      // a tab coming into view asks for its data and is drawn once they come, in a flight only when the camera lands
+      // a tab coming into view is drawn once the camera rests, a site draws a whole tab in one long task and a zoom would stop for it
+      // in a flight it is drawn when the camera lands
       // one the site already holds for its data is drawn by that opening
       if (!this.drawnOnce.has(tab) && !rostrum.holds.has(tab) && !rostrum.flight) {
         this.drawnOnce.add(tab);
-        rostrum.holdDrawing(tab, Promise.resolve().then(() => rostrum.redraw(tab)));
+        rostrum.holdDrawing(tab, rostrum.whenCalm().then(() => {
+          if (!this.stopped) return rostrum.redraw(tab);
+        }));
       }
     }
   }
@@ -83,7 +88,7 @@ export class Neighbours {
   /* showing a section costs a layout, so tabs around the open one get ready one at a time during idle time while the camera rests */
   readyAround() {
     const {rostrum} = this;
-    if (this.readying || rostrum.compact) return;
+    if (this.stopped || this.readying || rostrum.compact) return;
     const here = rostrum.zoneOf(rostrum.tab), around = rostrum.options.tabs.filter(tab => {
       const zone = rostrum.zoneOf(tab);
       return tab !== rostrum.tab && tab !== rostrum.options.workbench && Math.abs(zone.column - here.column) <= 1 && Math.abs(zone.row - here.row) <= 1;
@@ -96,6 +101,10 @@ export class Neighbours {
     }
     const next = around.find(tab => !this.ready.has(tab));
     if (next === undefined) return;
+    if (typeof requestIdleCallback !== 'function' || typeof cancelIdleCallback !== 'function') {
+      rostrum.warnOnce('neighbours.idle', 'neighbours.readyAround', new Error('requestIdleCallback or cancelIdleCallback is unavailable, neighbouring tabs will load when they come into view'));
+      return;
+    }
     this.readying = requestIdleCallback(() => {
       this.readying = 0;
       if (!rostrum.isCalm) {
@@ -103,7 +112,7 @@ export class Neighbours {
         return;
       }
       // a tab being drawn gets every frame
-      if (rostrum.lazy.busy || rostrum.holds.size || rostrum.drawings.size) {
+      if (rostrum.lazy.busy || rostrum.holds.busy) {
         this.retryTimer = setTimeout(() => this.readyAround(), READY_RETRY_MS);
         return;
       }

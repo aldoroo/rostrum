@@ -1,16 +1,18 @@
 /* Moving and resizing an object, both started from its menu
    The object follows the pointer with no button held, the next press puts it down, Esc or the right button cancels
-   Почате з клавіатури несуть стрілки, Enter кладе об'єкт, Esc повертає назад
+   One started from the keyboard is carried by the arrows, Enter puts the object down, Esc takes it back
    The camera drifts along when the pointer reaches the edge of the frame */
 import {LEAST_SCALE, MOST_SCALE} from './object.js';
-import {FINGER_CLICK_MS, swallowNextClick, targetOf} from '../lib/util.js';
+import {FINGER_CLICK_MS, FRAME_MS, swallowNextClick, targetOf, wheelPixels} from '../lib/util.js';
 
 const EDGE = 70;
+// pixels in a frame of a 60 Hz display, a frame that came late counts as two at most
 const DRIFT_SPEED = 18;
+const LATE_FRAMES_MOST = 2;
 // a width or height the pointer has not moved this far along stays free to follow the content
 const SIZE_TOUCHED = 8;
 const SCALE_SAVE_MS = 500;
-// стрілка несе об'єкт на стільки пікселів кадру, з Shift учетверо далі
+// an arrow carries the object this many pixels of the frame, with Shift four times as far
 const KEY_STEP = 16;
 const KEY_ARROWS = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
 
@@ -26,14 +28,18 @@ export class Carry {
     this.moving = null;
     this.sizing = null;
     this.justEnded = false;
-    this.scaleTimer = 0;
+    this.scaleTimers = null;
     this.eatMenu = false;
     this.aim = {object: null, z: 1};
     this.listen();
   }
 
   stop() {
-    clearTimeout(this.scaleTimer);
+    for (const [arrangement, timer] of this.scaleTimers || []) {
+      clearTimeout(timer);
+      arrangement.save();
+    }
+    this.scaleTimers?.clear();
     this.cancel();
     this.readout(null);
   }
@@ -83,7 +89,7 @@ export class Carry {
         this.followMove(e);
       }
     });
-    // поки об'єкт несуть, його клавіші йдуть першими, сторінка під ним їх не дістає
+    // while an object is carried its keys come first, the page under it does not get them
     this.rostrum.listen(window, 'keydown', e => {
       const carried = this.moving || this.sizing;
       if (!carried) return;
@@ -110,8 +116,10 @@ export class Carry {
     }, true);
     // Alt and the wheel over an object scale it, the object keeps its place on the table
     this.rostrum.listen(window, 'wheel', e => {
-      if (!e.altKey || !targetOf(e).closest) return;
-      const el = targetOf(e).closest('.rostrum-on-table');
+      if (!e.altKey || e.defaultPrevented) return;
+      const target = targetOf(e), {wheelIgnore} = this.rostrum.options;
+      if (!target.closest || target.closest('[data-rostrum-hands-off]') || (wheelIgnore && target.closest(wheelIgnore))) return;
+      const el = target.closest('.rostrum-on-table');
       if (!el || !this.rostrum.keyOf(el)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -119,7 +127,7 @@ export class Carry {
       const object = this.rostrum.objectOf(el);
       // a fine wheel sends small steps, their sum is kept apart from the rounded scale
       if (this.aim.object !== object) this.aim = {object, z: object.zoom};
-      this.aim.z = Math.max(LEAST_SCALE, Math.min(MOST_SCALE, this.aim.z * Math.exp(-e.deltaY * 0.0012)));
+      this.aim.z = Math.max(LEAST_SCALE, Math.min(MOST_SCALE, this.aim.z * Math.exp(-wheelPixels(e) * 0.0012)));
       this.scale(object, this.aim.z);
       this.readout(object);
     }, {passive: false, capture: true});
@@ -137,17 +145,21 @@ export class Carry {
   }
 
   scale(object, wanted) {
-    const {rostrum} = this, tab = rostrum.tab;
+    const {rostrum} = this, tab = rostrum.tab, arrangement = rostrum.arrangement(tab);
     object.writeScale(wanted);
     rostrum.collect();
     rostrum.tray.refresh(object);
-    clearTimeout(this.scaleTimer);
-    this.scaleTimer = setTimeout(() => {
-      rostrum.arrangement(tab).save();
-      this.readout(null);
-      this.aim = {object: null, z: 1};
+    this.scaleTimers ??= new Map();
+    clearTimeout(this.scaleTimers.get(arrangement));
+    this.scaleTimers.set(arrangement, setTimeout(() => {
+      this.scaleTimers.delete(arrangement);
+      arrangement.save();
+      if (!this.scaleTimers.size) {
+        this.readout(null);
+        this.aim = {object: null, z: 1};
+      }
       rostrum.redraw(tab);
-    }, SCALE_SAVE_MS);
+    }, SCALE_SAVE_MS));
   }
 
   startMove(object, x, y, keys = false) {
@@ -162,25 +174,27 @@ export class Carry {
       object.pickUp();
     }
     const {camera} = rostrum, pin = object.pin;
-    this.moving = {object, tab: rostrum.tab, onLens, x, y, kx: x, ky: y, keys, left, top, camX: camera.x, camY: camera.y, last: null, pinX: pin ? pin.x : 0, pinY: pin ? pin.y : 0, memory, frame: 0, drift: 0};
+    this.moving = {object, tab: rostrum.tab, onLens, x, y, kx: x, ky: y, keys, left, top, camX: camera.x, camY: camera.y, last: null, pinX: pin ? pin.x : 0, pinY: pin ? pin.y : 0, memory, frame: 0, drift: 0, driftAt: performance.now()};
     object.setLifted(true);
     rostrum.collect();
     document.documentElement.classList.add('rostrum-carrying');
     getSelection().removeAllRanges();
     camera.stop();
-    this.moving.drift = requestAnimationFrame(() => this.drift());
+    this.moving.drift = requestAnimationFrame(now => this.drift(now));
   }
 
-  drift() {
+  drift(now) {
     const m = this.moving;
     if (!m) return;
-    m.drift = requestAnimationFrame(() => this.drift());
+    const step = DRIFT_SPEED * Math.max(0, Math.min(LATE_FRAMES_MOST, (now - m.driftAt) / FRAME_MS));
+    m.driftAt = now;
+    m.drift = requestAnimationFrame(at => this.drift(at));
     if (m.onLens || !m.last) return;
     const pull = (v, size) => (v < EDGE ? -(EDGE - v) / EDGE : v > size - EDGE ? (v - size + EDGE) / EDGE : 0);
     const vx = pull(m.last.clientX, innerWidth), vy = pull(m.last.clientY, innerHeight);
     if (!vx && !vy) return;
     const {camera} = this.rostrum;
-    camera.jump(camera.x + vx * DRIFT_SPEED, camera.y + vy * DRIFT_SPEED);
+    camera.jump(camera.x + vx * step, camera.y + vy * step);
     camera.apply();
     this.followMove(m.last);
   }
@@ -201,7 +215,7 @@ export class Carry {
     }
   }
 
-  /* один крок стрілки зсуває точку, за яку несуть, на (dx, dy) кадру, біля краю камера йде слідом і об'єкт тримає своє місце в кадрі */
+  /* one press of an arrow moves the point the object is carried by, by (dx, dy) of the frame, at the edge the camera follows and the object keeps its place in the frame */
   stepBy(dx, dy) {
     const s = this.sizing, m = this.moving;
     if (s) {

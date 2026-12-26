@@ -10,7 +10,7 @@ const SWIPE_TAB = 70;
 const GLIDE = 0.95;
 // wheel events closer than this are one turn, touchpad inertia included
 const WHEEL_TURN_MS = 220;
-// ці елементи самі рухають свій вибір стрілками, камера лишає їм клавіші
+// these elements move their own choice with the arrows, the camera leaves the keys to them
 const OWN_ARROWS = '[data-rostrum-hands-off],[data-rostrum-popup],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="grid"],[role="tree"],[role="combobox"],input[type="radio"]';
 
 /* the nearest ancestor that can still scroll in this direction, null when all are at their end */
@@ -24,11 +24,12 @@ function scrollsItself(el, dy, dx) {
 }
 
 function onLetter(x, y) {
-  const at = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
-  if (!at || at.startContainer.nodeType !== 3) return false;
-  const glyph = at.cloneRange(), size = /** @type {Text} */ (at.startContainer).length;
-  glyph.setStart(at.startContainer, Math.max(0, at.startOffset - 1));
-  glyph.setEnd(at.startContainer, Math.min(size, at.startOffset + 1));
+  const at = document.caretRangeFromPoint?.(x, y), pos = at ? null : document.caretPositionFromPoint?.(x, y);
+  const text = at ? at.startContainer : pos?.offsetNode;
+  if (text?.nodeType !== 3) return false;
+  const glyph = document.createRange(), size = /** @type {Text} */ (text).length, offset = at ? at.startOffset : pos.offset;
+  glyph.setStart(text, Math.max(0, offset - 1));
+  glyph.setEnd(text, Math.min(size, offset + 1));
   const r = glyph.getBoundingClientRect();
   return r.width > 0 && x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1 && /\S/.test(glyph.toString());
 }
@@ -131,6 +132,8 @@ export class Input {
   listenWheel() {
     const {rostrum} = this, {camera, options} = rostrum;
     rostrum.listen(window, 'wheel', e => {
+      const target = targetOf(e);
+      if (e.defaultPrevented || !target.closest || target.closest('[data-rostrum-hands-off]') || (options.wheelIgnore && target.closest(options.wheelIgnore))) return;
       const k = camera.goalScale, unit = wheelUnit(e);
       if (e.ctrlKey) {
         e.preventDefault();
@@ -138,8 +141,7 @@ export class Input {
         return;
       }
       const dy = e.shiftKey ? 0 : e.deltaY * unit, dx = e.shiftKey ? e.deltaY * unit : e.deltaX * unit;
-      if (options.wheelIgnore && targetOf(e).closest(options.wheelIgnore)) return;
-      const scroller = scrollsItself(targetOf(e), dy, dx);
+      const scroller = scrollsItself(target, dy, dx);
       if (scroller) {
         this.wheelOwner = scroller;
         // a late event carries its earlier time
@@ -148,7 +150,7 @@ export class Input {
       }
       e.preventDefault();
       // the turn that scrolled a list to its end stays with the list, the camera moves on the next turn
-      if (this.wheelOwner && e.timeStamp - this.wheelAt < WHEEL_TURN_MS && this.wheelOwner.contains(targetOf(e))) {
+      if (this.wheelOwner && e.timeStamp - this.wheelAt < WHEEL_TURN_MS && this.wheelOwner.contains(target)) {
         this.wheelAt = Math.max(this.wheelAt, e.timeStamp);
         return;
       }
@@ -167,6 +169,8 @@ export class Input {
       }
       if (e.button !== 0) return;
       const t = targetOf(e), finger = e.pointerType === 'touch';
+      // a finger cannot hover or aim at a letter, so a tap stays a tap and a drag moves the camera unless it starts on a field
+      if (!t.closest || !frame.contains(t) || t.closest(finger ? 'input,select,textarea,[data-rostrum-hands-off]' : `${options.handIgnore},[data-rostrum-hands-off]`)) return;
       if (finger) {
         this.fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
         if (this.fingers.size === 2) {
@@ -174,8 +178,6 @@ export class Input {
           return;
         }
       }
-      // a finger cannot hover or aim at a letter, so a tap stays a tap and a drag moves the camera unless it starts on a field
-      if (!t.closest || !frame.contains(t) || t.closest(finger ? 'input,select,textarea,[data-rostrum-hands-off]' : `${options.handIgnore},[data-rostrum-hands-off]`)) return;
       if (!finger && (onScrollbar(t, e.clientX, e.clientY, frame) || onLetter(e.clientX, e.clientY))) return;
       this.hand = {id: e.pointerId, x: e.clientX, y: e.clientY, cx: camera.goalX, cy: camera.goalY, going: false, lastX: e.clientX, lastY: e.clientY, lastT: e.timeStamp, vx: 0, vy: 0, frame: 0, finger, axis: null};
     }, true);
@@ -328,7 +330,7 @@ export class Input {
       const step = 220 * camera.goalScale;
       const keys = {ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0], PageUp: [0, -innerHeight * 0.8], PageDown: [0, innerHeight * 0.8]}[e.key];
       if (!keys) return;
-      // блок із фокусом, який ще можна прокрутити в цей бік, прокручується сам, камера рушає, коли він дійшов до краю
+      // a focused block that can still scroll this way scrolls itself, the camera sets off once it has reached its end
       if (t !== document.body && scrollsItself(t, keys[1], keys[0])) return;
       e.preventDefault();
       camera.moveTo(camera.goalX + keys[0], camera.goalY + keys[1]);

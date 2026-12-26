@@ -16,7 +16,7 @@ const SLIDE_CURVE = 'cubic-bezier(.33,1,.68,1)';
 const CONTENTS_AFTER_MS = 70;
 // the new part of an object that grew shows at once and its outline comes down after it in this share of the time
 export const GROW_SHARE = 0.35;
-// обмеження сайту на об'єкті, які знімає розмір від людини, і бік розміру, що знімає кожне
+// the limits a site puts on an object that a size set by a person takes off, and the side that takes off each
 const LIMITS = [['min-width', 'w', '0px'], ['min-height', 'h', '0px'], ['max-height', 'h', 'none']];
 
 /* clears the temporary state of an element when it goes to a workbench, into a copy or back to its place */
@@ -28,7 +28,7 @@ export function loosen(el) {
 /* removes everything the engine wrote to an element, used when the engine is destroyed */
 export function release(el) {
   loosen(el);
-  el.classList.remove('rostrum-on-table', 'rostrum-over', 'rostrum-lit', 'rostrum-sized');
+  el.classList.remove('rostrum-on-table', 'rostrum-over', 'rostrum-lit', 'rostrum-sized', 'rostrum-came');
   for (const fill of el.querySelectorAll(':scope > .rostrum-fill')) fill.classList.remove('rostrum-fill');
   for (const name of ['left', 'top', 'width', 'height', 'zoom', 'overflow-x', 'overflow-y', 'touch-action', '--rostrum-order', ...LIMITS.map(([limit]) => limit)]) el.style.removeProperty(name);
 }
@@ -39,6 +39,8 @@ export class RostrumObject {
     this.rostrum = rostrum;
     this.el = el;
     this.slot = null;
+    // how much the content has outgrown what it was when the person set the height: the object is taller by the same
+    this.grown = 0;
     this.widenedAt = 0;
     this.placedAt = null;
     this.slide = null;
@@ -60,6 +62,11 @@ export class RostrumObject {
   get world() {
     const z = this.zoom, {style, offsetWidth, offsetHeight} = this.el;
     return {x: parseFloat(style.left) * z, y: parseFloat(style.top) * z, w: offsetWidth * z, h: offsetHeight * z};
+  }
+
+  /* how far down the tab it stands, read without its size: after the camera wrote its move a size lays the page out again */
+  get top() {
+    return parseFloat(this.el.style.top) * this.zoom;
   }
 
   get spot() {
@@ -104,7 +111,7 @@ export class RostrumObject {
     return spots[key];
   }
 
-  /* об'єкт, який людина переносить, розтягує чи масштабує, лягає над іншими, тож його нова частина й кнопка меню не ховаються під сусідом */
+  /* an object being carried, resized or scaled lies over the others, so its new part and menu button are not hidden under a neighbour */
   raise() {
     const spot = this.claimSpot(), top = this.arrangement.topOrder();
     if ((spot.o || 0) < top - 1) spot.o = top;
@@ -183,19 +190,40 @@ export class RostrumObject {
     el.animate([{transform: moved, transformOrigin: '0 0'}, {transform: 'none', transformOrigin: '0 0'}], {duration: SLIDE_MS, easing: 'cubic-bezier(.2,.8,.2,1)'});
   }
 
+  /* a height set by a person also remembers the content of that moment (c): content that grows later makes the object taller by the same */
   writeSize(width, height) {
     const sizes = this.arrangement.sizes, key = this.key, size = sizes[key] = sizes[key] || {}, z = size.z || 1;
     if (width !== undefined) size.w = Math.round(Math.max(MIN_WIDTH * z, width));
-    if (height !== undefined) size.h = Math.round(Math.max(MIN_HEIGHT * z, height));
+    if (height !== undefined) {
+      size.h = Math.round(Math.max(MIN_HEIGHT * z, height));
+      size.c = Math.round(this.heldHeight());
+      this.grown = 0;
+    }
   }
 
-  /* масштаб збільшує чи зменшує об'єкт цілком: ширина і висота, яку дала людина, ідуть за ним, тож вміст лишається розкладеним так само */
+  /* the height of what the object holds outside the box that takes the height set by a person, or of all its content without such a box;
+     in units of the table. Only reads: sizes of the layout, without the transforms of the camera */
+  heldHeight() {
+    const {el} = this, z = this.zoom, fill = /** @type {HTMLElement | null} */ (el.querySelector(':scope > .rostrum-fill')) || this.fillOf();
+    let bottom = 0;
+    for (const child of /** @type {HTMLElement[]} */ ([...el.children])) {
+      if (child.offsetParent !== el || /^(absolute|fixed)$/.test(getComputedStyle(child).position)) continue;
+      bottom = Math.max(bottom, child.offsetTop + child.offsetHeight);
+    }
+    const css = getComputedStyle(el);
+    // a scrolling box takes what is left to it, its height is not content
+    return (bottom + parseFloat(css.paddingBottom) + parseFloat(css.borderBottomWidth) - (fill ? fill.offsetHeight : 0)) * z;
+  }
+
+  /* the scale makes the whole object larger or smaller: the width and the height set by a person go with it, so its content keeps its layout */
   writeScale(wanted) {
     const sizes = this.arrangement.sizes, key = this.key, z = Math.max(LEAST_SCALE, Math.min(MOST_SCALE, wanted));
     const spot = this.raise(), size = sizes[key] = sizes[key] || {}, next = Math.abs(z - 1) < 0.015 ? 1 : Math.round(z * 100) / 100, k = next / (size.z || 1);
     if (size.w) size.w *= k;
     else spot.w *= k;
     if (size.h) size.h *= k;
+    if (size.c) size.c *= k;
+    this.grown *= k;
     size.z = next;
   }
 
@@ -205,6 +233,7 @@ export class RostrumObject {
     delete pins[key];
     delete spots[key];
     delete loose[key];
+    this.grown = 0;
     this.el.style.transform = '';
     this.el.classList.remove('rostrum-pinned');
     this.settled();
@@ -257,7 +286,7 @@ export class RostrumObject {
     if (el.style.zoom !== zoom) el.style.zoom = zoom;
     let columns = spot ? spot.n : Math.max(1, Math.min(2, span || 2)), width = spot ? spot.w : lanes.width(columns);
     if (size && size.w) {
-      // найменша ширина рахується в пікселях самого об'єкта, тож зменшений масштабом об'єкт не розкладається інакше
+      // the least width is counted in pixels of the object itself, so an object made smaller by its scale is not laid out differently
       width = Math.max(MIN_WIDTH * z, size.w);
       if (!spot) columns = width > lanes.width(1) + 1 ? 2 : 1;
     }
@@ -269,14 +298,15 @@ export class RostrumObject {
     }
     const css = `${width / z}px`;
     if (el.style.width !== css) el.style.width = css;
-    // розмір, який дала людина, і є розміром: мінімум і максимум сайту його не обрізають
+    // a size set by a person is the size: the minimum and maximum of the site do not cut it
+    const kept = this.rostrum.holds.heightOf(this);
     for (const [limit, side, value] of LIMITS) {
-      const wanted = size && size[side] ? value : '';
+      const wanted = size && size[side] ? value : limit === 'min-height' && kept ? `${kept / z}px` : '';
       if (el.style.getPropertyValue(limit) === wanted) continue;
       if (wanted) el.style.setProperty(limit, wanted, 'important');
       else el.style.removeProperty(limit);
     }
-    const height = size && size.h ? `${size.h / z}px` : '';
+    const height = size && size.h ? `${(size.h + this.grown) / z}px` : '';
     if (el.style.height !== height) {
       // an object made taller or lower gives its height to the box in it that scrolls, otherwise it scrolls itself
       const fill = height ? this.fillOf() : null;
@@ -320,6 +350,24 @@ export class RostrumObject {
     state.wide = el.scrollWidth > el.clientWidth + FIGURE_OVER_RIM && (el.style.overflowX === 'auto' || !this.overlaid());
     state.w = el.offsetWidth * state.z;
     state.h = el.offsetHeight * state.z;
+    const size = this.key && this.size;
+    if (!size || !size.h) {
+      this.grown = 0;
+      return;
+    }
+    const held = this.heldHeight();
+    if (size.c === undefined) {
+      // a height saved before the engine remembered the content: content without a scrolling box of its own that does not fit in it
+      // has grown since the person set the height
+      size.c = Math.round(el.querySelector(':scope > .rostrum-fill') ? held : Math.min(held, size.h));
+      this.arrangement.save();
+    }
+    const grown = Math.max(0, Math.round(held - size.c));
+    if (grown !== this.grown) {
+      this.grown = grown;
+      state.regrown = true;
+    }
+    state.h = size.h + grown;
   }
 
   /* last pass, the object takes its slot in the lanes and is written to its place */
@@ -331,6 +379,10 @@ export class RostrumObject {
       // sideways a finger scrolls what is wider than the object, down it still moves the camera
       el.style.touchAction = state.wide ? 'pan-x' : '';
     }
+    if (state.regrown) {
+      const height = `${(this.size.h + this.grown) / z}px`;
+      if (el.style.height !== height) el.style.height = height;
+    }
     const slotH = spot ? spot.h : h, slot = lanes.take(state.lane, columns, slotH, state.row, state.from);
     const x = spot ? spot.x : slot.x, y = spot ? spot.y : slot.y, left = `${x / z}px`, top = `${y / z}px`;
     if (el.style.left !== left) el.style.left = left;
@@ -338,6 +390,11 @@ export class RostrumObject {
     if (!spot) this.slot = {columns, height: slotH};
     this.slideFrom(x, y, h, !!spot);
     return {object: this, x, y, w: state.w, h, o: (spot && spot.o) || 0};
+  }
+
+  /* the height kept while the data were coming is let go, the data say how tall it is, see draw/holds.js */
+  letHeightGo() {
+    if (!(this.size && this.size.h)) this.el.style.removeProperty('min-height');
   }
 
   /* content above pushed it down or it grew, so it slides there, what the hand placed stays put */
@@ -356,8 +413,8 @@ export class RostrumObject {
   holdToLens() {
     const pin = this.pin;
     if (!pin) return;
-    const {x, y} = this.rostrum.camera.screenOrigin(), k = this.rostrum.camera.scale, at = this.world, z = this.zoom;
-    const dx = ((pin.x - x) * k - at.x) / z, dy = ((pin.y - y) * k - at.y) / z, moved = `translate(${dx}px,${dy}px) scale(${k})`;
+    const {x, y} = this.rostrum.camera.screenOrigin(), k = this.rostrum.camera.scale, {style} = this.el, z = this.zoom;
+    const dx = (pin.x - x) * k / z - parseFloat(style.left), dy = (pin.y - y) * k / z - parseFloat(style.top), moved = `translate(${dx}px,${dy}px) scale(${k})`;
     if (this.el.style.transform !== moved) this.el.style.transform = moved;
   }
 }

@@ -62,7 +62,10 @@ export class Workbench {
   /* finds nothing while a tab has not rendered yet, the list keeps the item and looks again later */
   find(item) {
     const within = this.rostrum.sectionOf(item.tab);
-    return within ? [...within.querySelectorAll('*')].find(el => this.rostrum.ownKey(el) === item.key) : null;
+    if (!within) return null;
+    const walker = document.createTreeWalker(within, NodeFilter.SHOW_ELEMENT);
+    while (walker.nextNode()) if (this.rostrum.ownKey(walker.currentNode) === item.key) return walker.currentNode;
+    return null;
   }
 
   /* the key of an object on the workbench, made of its tab and the host that steps over */
@@ -106,6 +109,15 @@ export class Workbench {
     this.loosen(host);
     delete host.dataset.rostrumKey;
     this.away.delete(whole);
+    const item = this.list.find(entry => benchKey(entry.tab, entry.key) === whole);
+    const replacement = item && this.find(item);
+    if (replacement && replacement !== host) {
+      place?.remove();
+      host.remove();
+      this.hosts.set(whole, replacement);
+      this.fixed.add(replacement);
+      return;
+    }
     if (place && place.isConnected) {
       place.replaceWith(host);
       return;
@@ -119,9 +131,13 @@ export class Workbench {
   present(tab) {
     for (const item of this.list) {
       const whole = benchKey(item.tab, item.key);
-      if (!this.hosts.has(whole)) {
+      if (!this.away.has(whole) && !this.rostrum.sectionOf(item.tab)?.contains(this.hosts.get(whole))) {
+        this.hosts.delete(whole);
         const found = this.find(item);
-        if (found) this.hosts.set(whole, found);
+        if (found) {
+          this.hosts.set(whole, found);
+          this.fixed.add(found);
+        }
       }
       const host = this.hosts.get(whole);
       if (!host) continue;

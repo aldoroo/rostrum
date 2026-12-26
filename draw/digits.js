@@ -18,7 +18,7 @@ export class Digits {
     if (!count || !/\d/.test(now)) return;
     // the digits that did not change stay still, compared place by place
     const keep = before && before.length === now.length ? [...now].map((ch, i) => before[i] === ch) : null;
-    // поки цифри біжать, читач екрана й копіювання знають, що число ще не справжнє
+    // while the digits run, a screen reader and a copy know that the number is not the real one yet
     const task = {el, nodes, count, start: performance.now() + delay, span, keep, laidAt: performance.now(), framesLeft: 2, busyWas: el.getAttribute('aria-busy')};
     el.setAttribute('aria-busy', 'true');
     this.tasks.add(task);
@@ -29,6 +29,7 @@ export class Digits {
   end(task) {
     this.tasks.delete(task);
     this.running.delete(task.el);
+    if (task.el.getAttribute('aria-busy') !== 'true') return;
     if (task.busyWas === null) task.el.removeAttribute('aria-busy');
     else task.el.setAttribute('aria-busy', task.busyWas);
   }
@@ -36,7 +37,7 @@ export class Digits {
   settle(el) {
     const task = this.running.get(el);
     if (!task) return;
-    for (const item of task.nodes) if (item.node.data === item.shown) item.node.data = item.final;
+    for (const item of task.nodes) if (item.shown !== item.final && item.node.data === item.shown) item.node.data = item.final;
     this.end(task);
   }
 
@@ -67,7 +68,7 @@ export class Digits {
           item.shown = out;
         }
       }
-      if (!running) this.end(task);
+      if (!running) this.settle(task.el);
     }
     if (this.tasks.size) this.frame = requestAnimationFrame(() => this.tick());
   }

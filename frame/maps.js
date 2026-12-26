@@ -144,14 +144,17 @@ export class Maps {
   renderCarriage() {
     const {rostrum, mark} = this, {flight, tab} = rostrum;
     if (!mark) return;
-    const rest = `${tab}|${innerWidth}`;
+    const rest = `${tab}|${innerWidth}|${rostrum.railRise}`;
     // standing at its tab the carriage does not move, and reading where it should stand would lay the page out
     if (!flight && this.railRest === rest) return;
     this.railRest = flight ? '' : rest;
     const a = rostrum.tabButton(flight ? flight.from : tab), b = rostrum.tabButton(flight ? flight.to : tab), f = flight ? rostrum.camera.share : 0;
     if (!a || !b) return;
-    const left = a.offsetLeft + (b.offsetLeft - a.offsetLeft) * f, w = a.offsetWidth + (b.offsetWidth - a.offsetWidth) * f;
-    mark.style.transform = `translate(${left}px,0) scaleX(${w / 100})`;
+    // on a rail of several rows the carriage stands under the row of its tab, the bottom of the rail is under the last row
+    const low = rostrum.railRise ? Math.max(...[...rostrum.options.rail.querySelectorAll('button[data-tab]')].map(el => el.offsetTop)) : 0;
+    const lift = el => (rostrum.railRise ? el.offsetTop - low : 0);
+    const left = a.offsetLeft + (b.offsetLeft - a.offsetLeft) * f, top = lift(a) + (lift(b) - lift(a)) * f, w = a.offsetWidth + (b.offsetWidth - a.offsetWidth) * f;
+    mark.style.transform = `translate(${left}px,${top}px) scaleX(${w / 100})`;
   }
 
   /* The projection of the open tab is a small copy of it, built only while shown
@@ -211,7 +214,7 @@ export class Maps {
     this.built = performance.now();
     this.outlinesOnly = outlines;
     const {reach} = rostrum, width = reach.x1 - reach.x0, height = Math.max(reach.y1 - reach.y0, section.offsetHeight, 400);
-    const scale = Math.min(TAB_MAP_WIDTH / width, (innerHeight - 170) / height);
+    const scale = Math.min(TAB_MAP_WIDTH / width, Math.max(1, innerHeight - 170) / height);
     this.scale = scale;
     this.origin = {x: reach.x0, y: reach.y0};
     const copy = document.createElement('div');
@@ -230,10 +233,20 @@ export class Maps {
     copy.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
     copy.querySelectorAll('[name]').forEach(el => el.removeAttribute('name'));
     copy.querySelectorAll('.rostrum-docked,.rostrum-pinned,.rostrum-lifted,.rostrum-menu-open').forEach(loosen);
-    const from = section.querySelectorAll('canvas'), to = copy.querySelectorAll('canvas');
-    to.forEach((canvas, i) => {
-      if (from[i] && from[i].width && from[i].height) canvas.getContext('2d').drawImage(from[i], 0, 0);
-    });
+    const to = copy.querySelectorAll('canvas');
+    if (to.length) {
+      const from = section.querySelectorAll('canvas'), ratio = scale * devicePixelRatio;
+      to.forEach((canvas, i) => {
+        const source = from[i];
+        if (!source || !source.width || !source.height) return;
+        const style = getComputedStyle(source);
+        canvas.style.width = style.width;
+        canvas.style.height = style.height;
+        canvas.width = Math.min(source.width, Math.max(1, Math.ceil(source.clientWidth * ratio)));
+        canvas.height = Math.min(source.height, Math.max(1, Math.ceil(source.clientHeight * ratio)));
+        canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+      });
+    }
     const view = document.createElement('div');
     view.id = 'rostrumTabView';
     this.host.replaceChildren(copy, view);

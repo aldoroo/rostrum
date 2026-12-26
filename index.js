@@ -9,13 +9,14 @@ import {Emitters} from './scene/emitters.js';
 import {fly} from './camera/flight.js';
 import {Focus} from './frame/focus.js';
 import {Fx} from './draw/fx.js';
+import {Holds} from './draw/holds.js';
 import {Input} from './camera/input.js';
 import {Lanes, lyingOver, measureUnit, reachOf} from './table/layout.js';
 import {Lazy} from './draw/lazy.js';
 import {Maps} from './frame/maps.js';
 import {Neighbours} from './table/neighbours.js';
 import {RostrumObject, release, SLIDE_MS} from './table/object.js';
-import {closePopup} from './controls/popup.js';
+import {closePopup, closePopupIn} from './controls/popup.js';
 import {Popups} from './frame/popups.js';
 import {NAME_ABOVE, Scene} from './scene/scene.js';
 import {Settings} from './frame/settings.js';
@@ -35,12 +36,6 @@ const CALM_MS = 180;
 const AHEAD_ACROSS = 1.6;
 const AHEAD_DOWN = 3;
 const AHEAD_REST_MS = 500;
-// a tab whose data take longer than this after the camera rests is drawn without them
-const HOLD_MOST_MS = 6000;
-// outlines get this long before the frame that lays out the contents of the objects
-const OUTLINES_MS = 90;
-// during a flight the layout follows incoming content at this interval, the landing lays it out anyway
-const SETTLE_AIR_MS = 300;
 // the rail of the tabs stops this far before what the head holds beside it
 const RAIL_GAP = 24;
 // the animation that is held on the plane lasts this long and never plays
@@ -166,7 +161,7 @@ const FX_DEFAULTS = {
  * @property {Record<string, string>} [strings] The words of the menus
  * @property {FxOptions} [fx] What is a heading, a reading and a popup on this site
  * @property {string} [wheelIgnore] Where the wheel is left to the page
- * @property {false | {scrubbers?: string, switches?: string, spans?: string, selects?: string}} [controls] Which range inputs, switches, spans and selects the table draws its own way, see controls.js, false leaves them all to the page
+ * @property {false | {scrubbers?: string, switches?: string, spans?: string, selects?: string, scrolls?: string, scrollers?: boolean}} [controls] Which range inputs, switches, spans, selects and boxes with a drawn scrollbar the table draws its own way, see controls.js; scrollers: false leaves the bar of the browser to boxes with no data-rostrum-scroll; false leaves them all to the page
  * @property {number} [compactWidth] Below this width the page is one column, 768 by default
  * @property {{min?: number, max?: number, margin?: number}} [unit] Limits of the width of a column
  * @property {boolean} [scene] false leaves the background to the site with no WebGL table
@@ -222,16 +217,22 @@ export class Rostrum {
     this.warned = new Set();
     this.objects = new WeakMap();
     this.held = [];
-    this.reaches = {};
+    this.reaches = Object.create(null);
     this.items = [];
     this.lastMoved = 0;
     this.flight = null;
+    // how much taller the rail is than one row of its buttons
+    this.railRise = 0;
     this.zones = zonesOf(this.options.tabs, this.options.place);
     this.watched = new WeakSet();
-    this.holds = new Map();
-    this.shapes = {};
+    this.holds = new Holds(this);
+    this.shapes = Object.create(null);
+    // the size each object had when it was last laid out, and the objects whose content changed since
+    this.seenShapes = new WeakMap();
+    this.grown = new Set();
+    this.wholeLook = false;
     this.settling = 0;
-    this.drawings = new Map();
+    this.gridDue = false;
     this.afterLanding = [];
     this.resized = false;
     this.chrome = [];
@@ -255,6 +256,7 @@ export class Rostrum {
       rampOf: (owner, clock) => this.fx.rampOf(owner, clock),
       material: this.options.material,
       onDrawn: cam => this.maps.renderReadout(cam),
+      onPause: () => this.updates.clearEffects(),
       scans: clock => this.updates.scans(clock),
       trace: (...args) => this.trace(...args),
       report: (...args) => this.report(...args),
@@ -309,18 +311,24 @@ export class Rostrum {
       for (const el of options.head.children) this.headSizes.observe(el);
     }
     this.maps.renderTable();
-    this.sizes = new ResizeObserver(() => {
+    // the parts of the plane where a box may have come to scroll or a control waits to be drawn, dressChanged looks under them
+    this.unsearched = new Set();
+    this.sizes = new ResizeObserver(entries => {
       this.resized = true;
+      for (const entry of entries) this.unsearched.add(entry.target);
       this.settleSoon();
     });
     // data came into an object, or an object was unhidden
-    this.changes = new MutationObserver(() => this.settleSoon());
+    this.changes = new MutationObserver(records => this.wake(this.noteChanges(records)));
     this.changes.observe(this.plane, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
     this.sees = new IntersectionObserver(entries => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
-        // in a held tab the data and the final size are still coming, letDraw shows the object later
-        if (entry.target.closest('.rostrum-held')) continue;
+        // the object is drawn when its data lie in it, and never on a flight
+        if (this.holds.keeps(entry.target)) {
+          this.holds.comesIntoView(entry.target);
+          continue;
+        }
         this.fx.ignite(entry.target);
         this.sees.unobserve(entry.target);
       }
@@ -335,13 +343,7 @@ export class Rostrum {
     this.tray = new Tray(this);
     this.listen(window, 'resize', () => {
       clearTimeout(this.resizeTimer);
-      this.resizeTimer = setTimeout(() => {
-        this.measure();
-        this.scene.resize();
-        this.collect();
-        this.camera.apply();
-        this.clearRail();
-      }, 60);
+      this.resizeTimer = setTimeout(() => this.resize(), 60);
     });
     if (options.scene) {
       try {
@@ -375,7 +377,7 @@ export class Rostrum {
     this.camera.placeAt(this.tab);
     this.camera.apply();
     this.collect();
-    this.whenCalm().then(() => this.neighbours.readyAround());
+    this.prepareNeighbours();
   }
 
   /* listeners on things the engine does not own go through here, abort removes them all */
@@ -391,7 +393,7 @@ export class Rostrum {
      start is the tab to open there, without it a table opened before comes back where the person left it */
   openTable(name, start) {
     const {tables} = this.given;
-    if (!tables || !tables[name]) {
+    if (!tables || !Object.hasOwn(tables, name) || !tables[name]) {
       this.report('openTable', new Error(`no table is called "${name}", the open one stays`));
       return;
     }
@@ -410,7 +412,7 @@ export class Rostrum {
       const zone = this.zoneOf(tab);
       return {x: at.x - zone.x, y: at.y - zone.y, h: at.h};
     };
-    return {tab: this.tab, pose: from(this.tab, {x: camera.goalX, y: camera.goalY, h: camera.goalH}),
+    return {tab: this.tab, origin: this.origin, pose: from(this.tab, {x: camera.goalX, y: camera.goalY, h: camera.goalH}),
       byTab: Object.fromEntries(Object.entries(camera.byTab).filter(([tab]) => this.options.tabs.includes(tab)).map(([tab, at]) => [tab, from(tab, at)]))};
   }
 
@@ -418,10 +420,11 @@ export class Rostrum {
   placeBack(back) {
     const on = (tab, at) => {
       const zone = this.zoneOf(tab);
-      return {x: zone.x + at.x, y: zone.y + at.y, h: at.h};
+      const {x, y} = this.adjustView(tab, {x: zone.x + at.x, y: zone.y + at.y, h: at.h}, back.origin);
+      return {x, y, h: at.h};
     };
     const byTab = Object.entries({...back.byTab, [back.tab]: back.pose}).filter(([tab]) => this.options.tabs.includes(tab));
-    this.camera.byTab = Object.fromEntries(byTab.map(([tab, at]) => [tab, on(tab, at)]));
+    for (const [tab, at] of byTab) this.camera.byTab[tab] = on(tab, at);
   }
 
   clearRail() {
@@ -436,15 +439,33 @@ export class Rostrum {
     }
     const room = end === Infinity || !band.height ? '' : `${Math.max(0, Math.floor(end - band.left - RAIL_GAP))}px`;
     if (rail.style.maxWidth !== room) rail.style.maxWidth = room;
-    // buttons that do not fit in the room left are reached by scrolling the rail, they never run under the head
-    const short = !!room && rail.scrollWidth > rail.clientWidth + 1;
-    if (short === this.railShort) return;
-    this.railShort = short;
-    for (const [name, value] of [['overflow-x', 'auto'], ['overflow-y', 'hidden'], ['scrollbar-width', 'none']]) {
-      if (short) rail.style.setProperty(name, value);
-      else rail.style.removeProperty(name);
-    }
-    if (short) this.showOnRail(this.tab);
+    this.wrapRail();
+  }
+
+  /* the buttons that do not fit in one row go on in the next rows, they never run under the head
+     the frame gives the rail the room of those rows: the table, the plate that goes along and the ground of the page come down */
+  wrapRail() {
+    const rail = this.options.rail;
+    rail.style.removeProperty('flex-wrap');
+    const one = rail.offsetHeight, short = !!rail.style.maxWidth && rail.scrollWidth > rail.clientWidth + 1;
+    if (short) rail.style.setProperty('flex-wrap', 'wrap');
+    const rise = short ? Math.max(0, rail.offsetHeight - one) : 0, step = rise - this.railRise;
+    if (!step) return;
+    this.railRise = rise;
+    this.camera.top = this.topMargin();
+    // what the frame showed under its top edge stays under it
+    const dy = this.origin.top - this.camera.top;
+    this.origin = {...this.origin, y: this.origin.y + dy, top: this.camera.top};
+    this.camera.shift(0, dy * this.camera.scale);
+    for (const tab of Object.keys(this.camera.byTab)) this.camera.shiftMemory(tab, 0, dy * this.camera.byTab[tab].h / CAMERA_F);
+    this.camera.apply();
+    this.holdFrame();
+    this.emit('rail', {rise});
+  }
+
+  /* where the plate that goes along stands, under every row of the rail */
+  get dockTop() {
+    return this.options.dockTop + (this.compact ? 0 : this.railRise);
   }
 
   showOnRail(tab) {
@@ -453,24 +474,24 @@ export class Rostrum {
   }
 
   destroy() {
+    closePopupIn(this.frame);
     this.abort.abort();
     document.documentElement.removeAttribute('data-rostrum-calm');
     if (this.headSizes) this.headSizes.disconnect();
-    if (this.options.rail) for (const name of ['max-width', 'overflow-x', 'overflow-y', 'scrollbar-width']) this.options.rail.style.removeProperty(name);
-    this.railShort = false;
+    if (this.options.rail) for (const name of ['max-width', 'flex-wrap']) this.options.rail.style.removeProperty(name);
+    this.railRise = 0;
     for (const [button, hidden] of this.railWas || []) button.hidden = hidden;
     this.carry.stop();
     this.camera.stop();
     this.neighbours.stop();
-    this.holds.clear();
+    this.holds.stop();
     clearTimeout(this.restTimer);
     clearTimeout(this.aheadTimer);
     clearTimeout(this.resizeTimer);
-    clearTimeout(this.settleTimer);
+    this.stopGrounds();
     this.lazy.stop();
     this.updates.stop();
     cancelAnimationFrame(this.settling);
-    for (const timer of this.drawings.values()) clearTimeout(timer);
     this.sizes.disconnect();
     this.changes.disconnect();
     this.sees.disconnect();
@@ -489,9 +510,12 @@ export class Rostrum {
     this.plane.querySelectorAll('.rostrum-on-table').forEach(release);
     for (const section of this.plane.children) {
       section.classList.remove('rostrum-open', 'rostrum-ready', 'rostrum-in-view', 'rostrum-held', 'rostrum-loaded');
-      for (const name of ['left', 'top', 'width', 'height']) /** @type {HTMLElement} */ (section).style.removeProperty(name);
+      for (const name of ['left', 'top', 'width', 'height', 'transform']) /** @type {HTMLElement} */ (section).style.removeProperty(name);
     }
-    if (this.options.rail) this.options.rail.querySelectorAll('button[data-tab]').forEach(button => button.classList.remove('active'));
+    if (this.options.rail) this.options.rail.querySelectorAll('button[data-tab]').forEach(button => {
+      button.classList.remove('active');
+      button.removeAttribute('aria-current');
+    });
     this.plane.style.transform = '';
     if (this.planeHeld) {
       this.planeHeld.oncancel = null;
@@ -575,7 +599,9 @@ export class Rostrum {
     if (this.flight || !this.isCalm) {
       if (!this.gridDue) {
         this.gridDue = true;
+        const {signal} = this.abort;
         this.whenCalm().then(() => {
+          if (signal.aborted) return;
           this.gridDue = false;
           this.regrid();
         });
@@ -616,9 +642,19 @@ export class Rostrum {
   }
 
   /* only transform animates, and the light moves in the same frame */
-  slideGrounds(going) {
+  stopGrounds() {
     cancelAnimationFrame(this.groundsFrame);
+    for (const {tab, section} of this.sliding || []) {
+      section.style.transform = '';
+      this.scene.setOffset(tab, 0, 0);
+    }
+    this.sliding = null;
+  }
+
+  slideGrounds(going) {
+    this.stopGrounds();
     if (!going.length || reducedMotion()) return;
+    this.sliding = going;
     const started = performance.now();
     const step = now => {
       const t = Math.min(1, (now - started) / SLIDE_MS), left = (1 - t) ** 3;
@@ -628,9 +664,9 @@ export class Rostrum {
         this.scene.setOffset(tab, t < 1 ? x : 0, t < 1 ? y : 0);
       }
       if (t < 1) this.groundsFrame = requestAnimationFrame(step);
+      else this.sliding = null;
     };
     step(started);
-    this.groundsFrame = requestAnimationFrame(step);
   }
 
   sectionOf(tab) {
@@ -671,7 +707,7 @@ export class Rostrum {
     this.options.rail.querySelectorAll('button[data-tab]').forEach((/** @type {HTMLElement} */ button) => {
       const open = button.dataset.tab === this.tab;
       button.classList.toggle('active', open);
-      // відкриту вкладку оголошено й для читача екрана
+      // the open tab is announced to a screen reader too
       if (open) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
@@ -741,49 +777,14 @@ export class Rostrum {
     scene.flash({x: at.x, y: at.y, w: r.width * k, h: r.height * k}, options.tint(el).color);
   }
 
-  /* objects of the tab stay unseen until the data come or HOLD_MOST_MS after the camera rests, so they are drawn once at their final size */
+  /* the data of the tab are on their way: its objects show their outlines and titles, and each is drawn once, when it is ready or when loaded settles */
   holdDrawing(tab, loaded) {
-    const section = this.groundOf(tab);
-    if (!section) return;
-    const hold = {};
-    this.holds.set(tab, hold);
-    section.classList.add('rostrum-held');
-    const inPlace = Promise.resolve(loaded).then(() => this.lazy.drained()).then(() => true, error => {
-      this.report('holdDrawing', error);
-      return true;
-    });
-    const tooLong = this.whenCalm().then(() => new Promise(resolve => setTimeout(() => resolve(false), HOLD_MOST_MS)));
-    Promise.race([inPlace, tooLong]).then(came => {
-      if (this.holds.get(tab) === hold) this.letDraw(tab, came);
-    });
+    this.holds.hold(tab, loaded);
   }
 
-  /* outlines light first, then all contents appear in one long frame, so the layout of one object does not cut into the drawing of another */
-  letDraw(tab, came) {
-    this.holds.delete(tab);
-    const section = this.sectionOf(tab), {flight, camera} = this;
-    if (came) section.classList.add('rostrum-loaded');
-    this.collect();
-    const coming = this.seenFrom(flight && flight.to === tab ? camera.of(tab) : camera, tab);
-    // outlines that are already up do not wait again
-    const allUp = coming.every(el => this.fx.struck(el));
-    for (const el of coming) this.fx.strike(el);
-    this.scene.request();
-    clearTimeout(this.drawings.get(tab));
-    const draw = () => {
-      this.drawings.delete(tab);
-      for (const el of coming) if (el.isConnected) this.fx.ignite(el, true);
-      section.classList.remove('rostrum-held');
-      // what lies out of view lights up when the camera comes to it
-      for (const rest of this.options.surfaces(section)) {
-        if (this.fx.hasLit(rest)) continue;
-        this.sees.unobserve(rest);
-        this.sees.observe(rest);
-      }
-    };
-    // during a flight only the outlines are lit, showing a whole tab under a tilted camera would cost frames
-    if (flight) this.afterLanding.push(draw);
-    else this.drawings.set(tab, setTimeout(draw, reducedMotion() || allUp ? 0 : OUTLINES_MS));
+  /* what these objects show is in place, they are drawn now while the rest of their tab goes on waiting, and their light stops */
+  ready(target) {
+    this.holds.ready(target);
   }
 
   /* a map or a button asks for a tab, what happens is up to the site */
@@ -828,12 +829,17 @@ export class Rostrum {
     this.neighbours.refresh();
     // what was held to the lens stays with the tab it was held on
     this.held = [];
-    if (this.compact || this.railShort) this.showOnRail(tab);
+    if (this.compact) this.showOnRail(tab);
     this.tray.closeAll();
     closePopup();
     if (this.settings) this.settings.toggle(false);
     this.emit('tab', {tab});
-    this.whenCalm().then(() => this.neighbours.readyAround());
+    this.prepareNeighbours();
+  }
+
+  prepareNeighbours() {
+    const {neighbours} = this;
+    this.whenCalm().then(() => neighbours.readyAround());
   }
 
   /* the tab becomes the open one, the camera stays where it is */
@@ -870,11 +876,12 @@ export class Rostrum {
     this.lazy.later(key, work);
   }
 
+  /* a closed table keeps nobody waiting */
   when(ready) {
+    const {signal} = this.abort;
     return new Promise(resolve => {
       const look = () => {
-        if (this.abort.signal.aborted) return;
-        if (ready()) resolve();
+        if (signal.aborted || ready()) resolve();
         else setTimeout(look, CALM_MS / 2);
       };
       look();
@@ -892,11 +899,11 @@ export class Rostrum {
       }
       const {camera} = this, {halfW, halfH} = camera.viewBox(), zone = this.zoneOf(this.tab);
       for (const el of this.options.surfaces(this.section)) {
-        if (this.fx.hasLit(el) || el.closest('.rostrum-held')) continue;
+        if (this.fx.hasLit(el) || this.holds.keeps(el)) continue;
         const at = this.objectOf(el).world, x = zone.x + at.x, y = zone.y + at.y;
         if (x > camera.x + halfW * AHEAD_ACROSS || x + at.w < camera.x - halfW * AHEAD_ACROSS || y > camera.y + halfH * AHEAD_DOWN || y + at.h < camera.y - halfH * AHEAD_DOWN) continue;
         this.lazy.later(el, () => {
-          if (!el.isConnected || this.camera.moving || this.flight) return;
+          if (this.abort.signal.aborted || !el.isConnected || this.camera.moving || this.flight) return;
           this.fx.ignite(el);
           this.sees.unobserve(el);
         });
@@ -950,8 +957,54 @@ export class Rostrum {
     this.gap = this.compact ? COMPACT_GAP : options.gap;
     this.unit = this.compact ? innerWidth - COMPACT_SIDE * 2 : measureUnit(innerWidth, options.left, options.gap, options.unit);
     camera.left = this.compact ? COMPACT_SIDE : options.left;
-    camera.top = !this.compact ? options.top : options.head ? options.head.getBoundingClientRect().bottom + 8 : options.compactTop;
     document.documentElement.toggleAttribute('data-rostrum-compact', this.compact);
+    camera.top = this.topMargin();
+    this.origin = {x: innerWidth / 2 - camera.left, y: innerHeight / 2 - camera.top, top: camera.top};
+  }
+
+  topMargin() {
+    const {options} = this;
+    return !this.compact ? options.top + this.railRise : options.head ? options.head.getBoundingClientRect().bottom + 8 : options.compactTop;
+  }
+
+  adjustView(tab, at, before) {
+    const k = at.h / CAMERA_F;
+    const x = this.compact && k === 1 ? this.camera.home(tab).x : at.x + (this.origin.x - before.x) * k;
+    return {x, y: at.y + (this.origin.y - before.y) * k};
+  }
+
+  resize() {
+    const {camera, origin, compact} = this;
+    camera.land();
+    const zone = this.zoneOf(this.tab), k = camera.goalScale;
+    const left = camera.goalX - zone.x - origin.x * k, top = camera.goalY - zone.y - origin.y * k;
+    let anchor = null, distance = Infinity;
+    if (Math.abs(left) > 1 || Math.abs(top) > 1) for (const el of this.items) {
+      const object = this.objectOf(el), pos = object.placedAt;
+      if (!pos || el.matches('.rostrum-pinned,.rostrum-docked')) continue;
+      const d = Math.hypot(pos.x - left, pos.y - top);
+      if (d < distance) {
+        anchor = {object, pos};
+        distance = d;
+      }
+    }
+    this.measure();
+    for (const [tab, at] of Object.entries(camera.byTab)) Object.assign(at, this.adjustView(tab, at, origin));
+    const at = this.adjustView(this.tab, {x: camera.goalX, y: camera.goalY, h: camera.goalH}, origin);
+    camera.shift(at.x - camera.goalX, at.y - camera.goalY);
+    this.scene.resize();
+    this.collect();
+    if (anchor && this.items.includes(anchor.object.el)) {
+      const next = anchor.object.placedAt;
+      const dx = compact !== this.compact ? next.x - left : next.x - anchor.pos.x;
+      camera.shift(dx, next.y - anchor.pos.y);
+    }
+    if (this.compact && camera.goalH === CAMERA_F) {
+      const goal = this.limitCamera(camera.goalX, camera.goalY);
+      camera.shift(goal.x - camera.goalX, goal.y - camera.goalY);
+    }
+    camera.apply();
+    this.clearRail();
   }
 
   /* On a narrow screen at working height the camera stays on the one column and between its ends, like a page
@@ -972,6 +1025,7 @@ export class Rostrum {
       const object = this.objectOf(item.el), state = object.write(item, lanes), {key} = object;
       if (!this.watched.has(item.el)) {
         this.watched.add(item.el);
+        this.unsearched.add(item.el);
         this.sizes.observe(item.el);
         this.sees.observe(item.el);
       }
@@ -981,7 +1035,9 @@ export class Rostrum {
     });
     steps.filter(({object, state}) => object.wantsWider(state)).forEach(({object, state}) => object.widen(state, lanes));
     for (const {object, state} of steps) object.measure(state);
-    this.shapes[tab] = this.shapeOf(items);
+    const shapes = items.map(el => this.shapeOf([el]));
+    items.forEach((el, i) => this.seenShapes.set(el, shapes[i]));
+    this.shapes[tab] = shapes.join();
     // an object with a level stands no higher than the object it names, which lies before it on the tab
     const tops = new Map();
     const placed = steps.map(({object, state}) => {
@@ -1010,7 +1066,7 @@ export class Rostrum {
   }
 
   /* Keeps what is held to the lens in place in the frame
-     The instrument of a tab goes along when the camera moves down the tab, until the person places it */
+     The instrument of a tab stays at its place until the camera brings it to the top of the frame, there it stops and goes along, until the person places it */
   holdFrame() {
     const section = this.section;
     if (!section) return;
@@ -1021,7 +1077,7 @@ export class Rostrum {
     if (!plate || plate.classList.contains('rostrum-pinned')) return;
     plate.classList.add('rostrum-dock');
     const {camera} = this, object = this.objectOf(plate), k = camera.scale;
-    object.dockBy(!this.compact && k <= 1.25 && object.goesAlong ? Math.max(0, (this.options.dockTop - camera.screenOrigin().y) * k) / object.zoom : 0);
+    object.dockBy(!this.compact && k <= 1.25 && object.goesAlong ? Math.max(0, (this.dockTop - camera.screenOrigin().y) * k - object.top) / object.zoom : 0);
   }
 
   /* what the plate of the tab takes from the top of the frame, an object beside the plate has the frame to itself */
@@ -1035,36 +1091,46 @@ export class Rostrum {
       const a = beside.getBoundingClientRect(), b = plate.getBoundingClientRect();
       if (a.right <= b.left || a.left >= b.right) return this.camera.top;
     }
-    return Math.max(this.camera.top, this.options.dockTop + plate.offsetHeight + 16);
+    return Math.max(this.camera.top, this.dockTop + plate.offsetHeight + 16);
   }
 
   shapeOf(items) {
-    return items.map(el => `${el.offsetWidth}x${el.offsetHeight}`).join();
+    return items.map(el => {
+      const box = `${el.offsetWidth}x${el.offsetHeight}`;
+      // a height set by a person holds the box while its content grows, so the shape of such an object counts what it holds too
+      return el.style.height && el.classList.contains('rostrum-on-table') ? `${box}:${Math.round(this.objectOf(el).heldHeight())}` : box;
+    }).join();
   }
 
-  /* an object that grew pushes others away before paint, so nothing overlaps for a frame */
-  settleSoon() {
-    if (this.flight) {
-      if (!this.settleTimer) {
-        this.settleTimer = setTimeout(() => {
-          this.settleTimer = 0;
-          this.settleSoon();
-        }, SETTLE_AIR_MS);
-      }
-      return;
-    }
-    if (!this.settling) this.settling = requestAnimationFrame(now => this.settle(now));
+  /* its size is not the one it was laid out with, an object never laid out counts too */
+  outgrew(el) {
+    return this.shapeOf([el]) !== this.seenShapes.get(el);
+  }
+
+  /* an object that grew pushes others away before paint, so nothing overlaps for a frame
+     whole false: only the content of the objects in grown changed, so only their sizes are looked at
+     A flight lays everything out when it lands */
+  settleSoon(whole = true) {
+    if (whole) this.wholeLook = true;
+    if (!this.flight && !this.settling) this.settling = requestAnimationFrame(now => this.settle(now));
   }
 
   settle(now) {
     this.settling = 0;
-    const {resized} = this;
+    const {resized, wholeLook} = this, grown = [...this.grown], shown = [this.tab, ...this.neighbours.inView];
     this.resized = false;
-    const moved = resized || [this.tab, ...this.neighbours.inView].some(tab => {
+    this.wholeLook = false;
+    this.grown.clear();
+    // finding the objects of a tab reads the style and the layout of its elements, so a change inside objects looks only at them
+    const moved = resized || (wholeLook ? shown.some(tab => {
       const section = this.sectionOf(tab);
       return section && this.shapeOf(this.options.surfaces(section)) !== this.shapes[tab];
-    });
-    if (!moved) return;
+    }) : grown.some(el => el.isConnected && shown.includes(this.tabOf(el)) && this.outgrew(el)));
+    if (!moved) {
+      // data that came into an object without changing its shape may bring controls or a box that will scroll
+      this.dressChanged();
+      return;
+    }
     this.collect();
     this.scene.flush(now);
   }
@@ -1081,22 +1147,80 @@ export class Rostrum {
     this.maps.refresh(this.items);
     this.scene.request();
     this.lightAhead();
-    this.dress();
+    this.dressChanged();
   }
 
-  /* draws the scrubbers and switches under root the way of the table, the ones already drawn are left alone */
-  dress(root = this.plane) {
-    if (this.options.controls) dressControls(root, this.options.controls);
+  /* draws the scrubbers and switches under root the way of the table, the ones already drawn are left alone
+     search false leaves out the search for boxes that scroll among all the elements, which reads the layout of each */
+  dress(root = this.plane, search = true) {
+    if (this.options.controls) dressControls(root, search ? this.options.controls : {...this.options.controls, scrollers: false});
+  }
+
+  /* draws the controls and the bars of boxes that scroll under the parts of the plane that changed since the last time:
+     an object laid out for the first time or changed in size, an element that came or was shown
+     Every opened tab stays on the plane, and the search for boxes that scroll reads the style and layout of each element,
+     so a search over the whole plane on every collect cost 30-70 ms and ran tens of times a second on the move
+     A box that comes to scroll with no new element and no change of the size of its object gets its bar when the pointer comes */
+  dressChanged() {
+    this.wake(this.noteChanges(this.changes.takeRecords()));
+    if (!this.options.controls || !this.unsearched.size) {
+      this.unsearched.clear();
+      return;
+    }
+    const parts = new Set(this.unsearched);
+    this.unsearched.clear();
+    for (const part of parts) {
+      if (!part.isConnected || !this.plane.contains(part)) continue;
+      let parent = part.parentElement;
+      while (parent && !parts.has(parent) && parent !== this.plane) parent = parent.parentElement;
+      if (parts.has(parent)) continue;
+      dressControls(part, this.options.controls);
+    }
+  }
+
+  /* notes where the changes of the plane may have brought a box that scrolls or a control: the object around an element that came or
+     was shown, else that element. Says what the table has to look at: 'whole' when objects may have come, gone or been shown, which only
+     a change outside every object or of an object itself can do, since an object never holds another; 'grown' for a change inside
+     objects, noted in grown, of which only their own sizes can change; '' when the change is only its own drawn scrollbars */
+  noteChanges(records) {
+    let look = '';
+    for (const record of records) {
+      const target = /** @type {Element} */ (record.target);
+      const object = target.closest('.rostrum-on-table');
+      if (record.type === 'attributes') {
+        if (target.classList.contains('rostrum-scrollbar')) continue;
+        this.unsearched.add(object || target);
+      } else {
+        const nodes = [...record.addedNodes, ...record.removedNodes];
+        if (nodes.length && nodes.every(node => node instanceof Element && node.classList.contains('rostrum-scrollbar'))) continue;
+        // words alone bring no box and no control, a box that grows with them changes the size of its object
+        if ([...record.addedNodes].some(node => node.nodeType === 1)) this.unsearched.add(object || target);
+      }
+      if (!object || (record.type === 'attributes' && object === target)) look = 'whole';
+      else {
+        this.grown.add(object);
+        look = look || 'grown';
+      }
+    }
+    return look;
+  }
+
+  /* the changes of the plane ask for a look at the shapes of all the objects or of the grown ones */
+  wake(look) {
+    if (look) this.settleSoon(look === 'whole');
   }
 
   collectTab(tab) {
     if (!this.sectionOf(tab)) return;
-    this.emitters.collect(tab, this.layout(tab));
+    const objects = this.layout(tab);
+    this.emitters.collect(tab, objects);
+    this.holds.laidOut(tab, objects);
   }
 
-  seenFrom(pose, tab = this.tab) {
+  /* the objects of the tab a camera at this pose has in its frame, or those of the given ones */
+  seenFrom(pose, tab = this.tab, objects = null) {
     const zone = this.zoneOf(tab), {halfW, halfH} = this.camera.viewBox(pose.h), section = this.sectionOf(tab);
-    return (section ? this.options.surfaces(section) : []).filter(el => {
+    return (objects || (section ? this.options.surfaces(section) : [])).filter(el => {
       const at = this.objectOf(el).world, x = zone.x + at.x, y = zone.y + at.y;
       return x < pose.x + halfW && x + at.w > pose.x - halfW && y < pose.y + halfH && y + at.h > pose.y - halfH;
     });

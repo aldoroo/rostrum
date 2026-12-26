@@ -56,7 +56,7 @@ export class Writing {
 
   write(root, span) {
     if (!this.available) return;
-    for (const task of this.tasks) if (task.root === root) this.finish(task);
+    this.finish(...[...this.tasks].filter(task => task.root === root));
     const nodes = writtenItems(root).slice(0, MOST_NODES);
     const total = nodes.reduce((sum, item) => sum + item.size, 0);
     if (total) this.schedule([{root, nodes, total, span, start: performance.now()}]);
@@ -79,31 +79,40 @@ export class Writing {
     for (const task of tasks) Object.assign(task, {laidAt: laid, framesLeft: 2});
   }
 
-  finish(task) {
-    this.tasks.delete(task);
-    for (const {mark} of task.nodes) if (mark) mark.classList.remove('rostrum-unwritten-mark');
-    for (const parent of task.parents) {
-      const left = this.writtenIn.get(parent) - 1;
-      if (left) {
-        this.writtenIn.set(parent, left);
-        continue;
+  /* the classes come off every parent of every finished task first and the styles are read after: a read after each removal
+     made the browser recalculate the styles once per parent, up to hundreds of times in one frame */
+  finish(...tasks) {
+    const done = [];
+    for (const task of tasks) {
+      this.tasks.delete(task);
+      for (const {mark} of task.nodes) if (mark) mark.classList.remove('rostrum-unwritten-mark');
+      for (const parent of task.parents) {
+        const left = this.writtenIn.get(parent) - 1;
+        if (left) {
+          this.writtenIn.set(parent, left);
+          continue;
+        }
+        this.writtenIn.delete(parent);
+        parent.classList.remove('rostrum-unwritten');
+        done.push(parent);
       }
-      this.writtenIn.delete(parent);
-      parent.classList.remove('rostrum-unwritten');
-      if (parent.isConnected && !reducedMotion() && getComputedStyle(parent).textShadow !== 'none') parent.animate([{textShadow: 'none'}, {}], {duration: GLOW_MS, easing: 'ease-out'});
     }
+    if (!done.length || reducedMotion()) return;
+    const glowing = done.filter(parent => parent.isConnected && getComputedStyle(parent).textShadow !== 'none');
+    for (const parent of glowing) parent.animate([{textShadow: 'none'}, {}], {duration: GLOW_MS, easing: 'ease-out'});
   }
 
   tick() {
     this.frame = 0;
-    const now = performance.now(), hidden = [], hot = [];
+    const now = performance.now(), hidden = [], hot = [], ending = [];
     let state = 0;
     for (const task of [...this.tasks]) {
       countFromPaint(task, now);
       const progress = (now - task.start) / task.span;
-      if (progress >= 1 || !task.root.isConnected || task.nodes.some(item => (item.mark ? !item.mark.isConnected : !item.node.isConnected || item.node.length !== item.size))) this.finish(task);
+      if (progress >= 1 || !task.root.isConnected || task.nodes.some(item => (item.mark ? !item.mark.isConnected : !item.node.isConnected || item.node.length !== item.size))) ending.push(task);
       else state += Math.floor(task.total * Math.max(0, progress));
     }
+    this.finish(...ending);
     state = state * 1024 + this.tasks.size;
     // setting a highlight repaints the whole page, so it is skipped when nothing changed since the last one
     if (state === this.drawnState) {
@@ -145,7 +154,7 @@ export class Writing {
 
   stop() {
     cancelAnimationFrame(this.frame);
-    for (const task of this.tasks) this.finish(task);
+    this.finish(...this.tasks);
     if (window.Highlight && CSS.highlights) {
       CSS.highlights.delete('rostrum-hidden');
       CSS.highlights.delete('rostrum-hot');

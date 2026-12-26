@@ -52,7 +52,7 @@ export class Camera {
     this.travelling = 0;
     this.share = 0;
     this.landed = null;
-    this.byTab = {};
+    this.byTab = Object.create(null);
     this.switching = false;
   }
 
@@ -88,6 +88,7 @@ export class Camera {
   }
 
   shiftMemory(tab, dx, dy) {
+    if (!Object.hasOwn(this.byTab, tab)) return;
     const at = this.byTab[tab];
     if (at) this.byTab[tab] = {...at, x: at.x + dx, y: at.y + dy};
   }
@@ -108,7 +109,7 @@ export class Camera {
   }
 
   of(tab) {
-    return this.byTab[tab] || this.home(tab);
+    return Object.hasOwn(this.byTab, tab) ? this.byTab[tab] : this.home(tab);
   }
 
   remember(tab) {
@@ -142,6 +143,7 @@ export class Camera {
   stop() {
     if (this.moving) cancelAnimationFrame(this.moving);
     this.moving = 0;
+    this.inMotion = false;
     this.lastStep = 0;
     this.still();
     if (this.travelling) cancelAnimationFrame(this.travelling);
@@ -158,6 +160,7 @@ export class Camera {
     this.y = this.goalY;
     this.h = this.goalH;
     this.tilt = 0;
+    this.inMotion = false;
     this.apply();
     this.stop();
   }

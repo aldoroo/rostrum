@@ -1,5 +1,6 @@
 /* The standard place of objects in lanes of two columns side by side, pure geometry with no DOM
-   An object placed by hand still takes its slot here, so its neighbours stay where they are */
+   An object placed by hand still takes its slot here, so its neighbours stay where they are
+   an object placed by hand pushes nobody away: the rest stay where they are, wherever it was put */
 
 function spanWidth(unit, gap, columns) {
   return unit * columns + gap * (columns - 1);
@@ -59,7 +60,8 @@ export class Lanes {
 
 /* the objects that lie over another one, the higher order wins and an order of zero never lies over anything */
 export function lyingOver(placed) {
-  return placed.filter(a => placed.some(b =>
+  const lowest = placed.reduce((order, p) => Math.min(order, p.o), Infinity);
+  return placed.filter(a => a.o > lowest && placed.some(b =>
     b.o < a.o && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h));
 }
 

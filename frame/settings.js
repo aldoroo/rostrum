@@ -21,7 +21,7 @@ export class Settings {
     document.body.append(this.corner, this.panel);
     this.corner.addEventListener('click', e => {
       this.toggle(this.panel.hidden);
-      // відкрите з клавіатури меню бере фокус на перший рядок
+      // a menu opened from the keyboard puts focus on its first row
       if (e.detail === 0 && !this.panel.hidden) /** @type {HTMLElement | null} */ (this.panel.querySelector('button'))?.focus({preventScroll: true});
     });
     this.rostrum.listen(window, 'pointerdown', e => {
@@ -56,7 +56,7 @@ export class Settings {
   render() {
     if (this.panel.hidden) return;
     const {rostrum} = this, {strings, options} = rostrum, arrangement = rostrum.arrangement(rostrum.tab), {shots} = arrangement, flight = rostrum.flightOn;
-    // кнопки кожного знімка названі разом з ним, щоб читач екрана не чув однакових «назад» і «видалити»
+    // the buttons of a snapshot are named with it, so a screen reader does not hear the same two words for every one
     const shotRow = shot => `<div class="rostrum-shot" data-id="${esc(shot.id)}"><input value="${esc(shot.name)}" maxlength="60" aria-label="${esc(strings.shotName)}"><button type="button" data-set="back" aria-label="${esc(`${strings.back} ${shot.name}`)}">${esc(strings.back)}</button><button type="button" data-set="drop" aria-label="${esc(`${strings.dropShot} ${shot.name}`)}">×</button></div>`;
     const focused = this.focusKey();
     const looks = options.looks.map(look => `<button type="button" data-set="look" data-look="${esc(look.id)}" aria-pressed="${look.id === options.currentLook()}">${esc(look.label)}</button>`).join('');
@@ -72,7 +72,7 @@ export class Settings {
     if (focused) /** @type {HTMLElement | null} */ (this.panel.querySelector(focused) || this.panel.querySelector('button'))?.focus({preventScroll: true});
   }
 
-  /* селектор кнопки меню, на якій фокус, щоб перемальоване меню повернуло фокус на неї */
+  /* a selector of the menu button that has focus, so a redrawn menu can give focus back to it */
   focusKey() {
     const el = /** @type {HTMLElement | null} */ (document.activeElement);
     if (!el || !this.panel.contains(el) || !el.dataset.set) return null;
@@ -102,9 +102,10 @@ export class Settings {
     if (act === 'take') {
       const now = new Date(), two = n => String(n).padStart(2, '0');
       const name = `${two(now.getDate())}.${two(now.getMonth() + 1)} ${two(now.getHours())}:${two(now.getMinutes())}`;
-      arrangement.takeShot(name, now.getTime().toString(36), rostrum.workbench && tab === rostrum.workbench.id ? {bench: rostrum.workbench.list} : {});
+      const id = now.getTime().toString(36);
+      if (!arrangement.takeShot(name, id, rostrum.workbench && tab === rostrum.workbench.id ? {bench: rostrum.workbench.list} : {})) return;
       this.render();
-      /** @type {HTMLInputElement} */ (this.panel.querySelector('.rostrum-shot input')).select();
+      /** @type {HTMLInputElement} */ (this.panel.querySelector(`.rostrum-shot[data-id="${id}"] input`))?.select();
     } else if (act === 'standard') this.apply(STANDARD);
     else if (act === 'previous') this.apply(arrangement.previous);
     else if (act === 'back') this.apply(arrangement.shot(row.dataset.id));

@@ -6,6 +6,7 @@ import {clamp, wheelNotches} from '../lib/util.js';
 export const DAY = 86400;
 export const MINUTE = 60;
 export const HOUR = 3600;
+export const dayOf = seconds => Math.floor(seconds / DAY) * DAY;
 const DAY_MINUTES = 1440;
 const LAST_MINUTE = DAY_MINUTES - 1;
 const POINTER_STEP = 15;
@@ -33,7 +34,7 @@ export function sharpCanvas(canvas) {
 }
 
 export function endsOf({from, to}) {
-  const last = to - MINUTE, fromDay = from - (from % DAY), toDay = last - (last % DAY);
+  const last = to - MINUTE, fromDay = dayOf(from), toDay = dayOf(last);
   return {fromDay, fromMinute: (from - fromDay) / MINUTE, toDay, toMinute: (last - toDay) / MINUTE};
 }
 
@@ -67,7 +68,7 @@ export class PeriodClock {
     this.window = {from: 0, to: DAY};
     /** @type {any} */
     this.held = null;
-    /** @type {Map<number, Map<number, any> | null>} */
+    /** @type {Map<number, Map<number, any> | null | false>} null while the answer is on its way, false when it failed */
     this.hours = new Map();
     this.fineTimer = 0;
     this.notch = wheelNotches();
@@ -98,33 +99,47 @@ export class PeriodClock {
   stop() {
     this.abort.abort();
     this.cancelHold();
+    this.forget();
   }
 
   /* drops a drag or a pending fine step, the caller restores the window */
   cancelHold() {
     clearTimeout(this.fineTimer);
+    this.fineTimer = 0;
     this.held = null;
   }
 
   /* replaces the map, so an answer still on its way is ignored */
   forget() {
     this.hours = new Map();
+    this.errors = new Map();
   }
 
-  want(day) {
+  /* the days that failed are asked for once more, a drag over them is not a reason to */
+  askAgain() {
+    for (const [day, known] of this.hours) if (known === false) this.hours.delete(day);
+    this.errors?.clear();
+  }
+
+  async want(day) {
     const {loadHours} = this.options;
     if (!loadHours || this.hours.has(day)) return;
     const asked = this.hours;
     asked.set(day, null);
-    loadHours(day).then(answer => {
+    try {
+      const answer = await loadHours(day);
       if (asked !== this.hours) return;
       asked.set(day, new Map(answer.buckets.map(b => [b.t, b])));
-      this.draw();
-      this.options.loaded();
-    }, error => {
-      asked.delete(day);
+    } catch (error) {
+      if (asked !== this.hours) return;
+      asked.set(day, false);
+      this.errors ||= new Map();
+      this.errors.set(day, error);
       this.options.failed(error);
-    });
+      return;
+    }
+    this.draw();
+    this.options.loaded();
   }
 
   hoursOf(day) {
@@ -133,8 +148,16 @@ export class PeriodClock {
   }
 
   bucketAt(hour) {
-    const known = this.hours.get(hour - (hour % DAY));
+    const known = this.hours.get(dayOf(hour));
     return known ? known.get(hour) || null : null;
+  }
+
+  hourAt(hour) {
+    const day = dayOf(hour), known = this.hours.get(day);
+    if (known === null) return {state: 'pending'};
+    if (known === false) return {state: 'failed', error: this.errors.get(day)};
+    if (!known) return {state: 'unavailable'};
+    return {state: 'ready', bucket: this.bucketAt(hour)};
   }
 
   show(window) {
@@ -234,6 +257,7 @@ export class PeriodClock {
   sideAt(rulerIndex, minute) {
     const ends = endsOf(this.window);
     if (ends.fromDay !== ends.toDay) return rulerIndex === 0 ? 'from' : 'to';
+    if (ends.fromMinute === ends.toMinute) return minute < ends.fromMinute ? 'from' : 'to';
     return Math.abs(minute - ends.fromMinute) <= Math.abs(minute - ends.toMinute) ? 'from' : 'to';
   }
 
@@ -241,7 +265,11 @@ export class PeriodClock {
     const ends = endsOf(this.window), minute = side === 'from' ? ends.fromMinute : ends.toMinute;
     this.place(placeEnd(ends, side, stepMinute(minute, delta, step)), false);
     clearTimeout(this.fineTimer);
-    this.fineTimer = setTimeout(() => this.options.change(this.window, true), FINE_WAIT_MS);
+    const window = this.window;
+    this.fineTimer = setTimeout(() => {
+      this.fineTimer = 0;
+      if (this.window === window) this.options.change(window, true);
+    }, FINE_WAIT_MS);
   }
 
   listen() {

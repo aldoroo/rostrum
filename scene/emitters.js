@@ -1,6 +1,16 @@
 /* What gives light on the table
    Each object is a plate with a rim and a glow, elements the site names as accents are lit on their own */
 
+/* inside a closed <details>, outside its summary, an element has a size but is not painted, and its light would come out from under the closed object.
+   checkVisibility() does not fit here: some browsers call the content of a panel that has just opened invisible */
+function folded(el) {
+  for (let fold = el.closest('details:not([open])'); fold; fold = fold.parentElement && fold.parentElement.closest('details:not([open])')) {
+    const head = fold.querySelector(':scope > summary');
+    if (!head || !head.contains(el)) return true;
+  }
+  return false;
+}
+
 export class Emitters {
   /** @param {import('../index.js').Rostrum} rostrum */
   constructor(rostrum) {
@@ -22,7 +32,7 @@ export class Emitters {
     const {rostrum} = this;
     rostrum.sectionOf(tab).querySelectorAll(rostrum.options.accents).forEach((/** @type {HTMLElement} */ el, i) => {
       const owner = /** @type {HTMLElement | null} */ (el.closest('.rostrum-on-table'));
-      if (!owner || !el.offsetWidth || !el.offsetHeight) return;
+      if (!owner || !el.offsetWidth || !el.offsetHeight || folded(el)) return;
       // summed from offsets because a screen rect would depend on the camera, which may be anywhere and tilted
       let dx = 0, dy = 0;
       for (let n = el; n && n !== owner; n = /** @type {HTMLElement} */ (n.offsetParent)) {

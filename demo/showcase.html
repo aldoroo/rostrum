@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en" data-rostrum>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Rostrum showcase</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23101820'/%3E%3Cpath d='M6 8h8M6 8v8M26 24h-8M26 24v-8' stroke='%238fd3ff' stroke-width='2.5' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../rostrum.css">
+<link rel="stylesheet" href="showcase.css">
+</head>
+<body>
+<header class="show-top">
+  <h1>Rostrum showcase</h1>
+  <nav class="show-rail" aria-label="Tabs">
+    <button type="button" data-tab="controls">Form controls</button>
+    <button type="button" data-tab="filters">Filters and search</button>
+    <button type="button" data-tab="data">Tables and numbers</button>
+    <button type="button" data-tab="pictures">Images</button>
+    <button type="button" data-tab="charts">Charts</button>
+    <button type="button" data-tab="popups">Popups and tooltips</button>
+    <button type="button" data-tab="objects">Objects and effects</button>
+    <button type="button" data-tab="tokens">Tokens</button>
+  </nav>
+</header>
+<main>
+<div class="plane">
+
+<!-- ======================================================= Form controls -->
+<section id="t-controls" aria-label="Form controls">
+  <article class="card" id="about" data-rostrum-lane="0" data-rostrum-span="2">
+    <h2>How to read this page</h2>
+    <p>Every card shows one part of the engine in all its variants. The line under the heading says what it is called in the code: the function or class, the CSS class it draws with, and the file.</p>
+    <p>Everything is drawn by <code>rostrum.css</code> unless a card says <span class="own">page CSS</span>. Those parts get only behaviour from the engine, and the look here comes from <code>demo/showcase.css</code>.</p>
+  </article>
+
+  <article class="card" id="buttons" data-rostrum-lane="0" data-rostrum-span="2">
+    <h2>Buttons</h2>
+    <p class="api"><code>.rostrum-button</code><code>data-rostrum-look</code><code>data-rostrum-tone</code><code>data-rostrum-size</code><span>rostrum.css</span></p>
+    <table class="matrix">
+      <thead><tr><th></th><th>rest</th><th>aria-pressed</th><th>aria-busy</th><th>disabled</th><th>tone danger</th><th>size small</th></tr></thead>
+      <tbody>
+        <tr><th>key<span>main action</span></th>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="key">Apply</button></td>
+          <td><button type="button" class="rostrum-button latch" data-rostrum-look="key" aria-pressed="true">Live</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="key" aria-busy="true">Saving</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="key" disabled>Apply</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="key" data-rostrum-tone="danger">Delete</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="key" data-rostrum-size="small">Apply</button></td></tr>
+        <tr><th>marks<span>lesser action</span></th>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="marks">↻ Refresh</button></td>
+          <td><button type="button" class="rostrum-button latch" data-rostrum-look="marks" aria-pressed="true">Live</button></td>
+          <td><button type="button" class="rostrum-button busy" data-rostrum-look="marks" aria-busy="true">↻ Refresh</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="marks" disabled>✕ Reset</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="marks" data-rostrum-tone="danger">Reset model</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="marks" data-rostrum-size="small">↻ Refresh</button></td></tr>
+        <tr><th>line<span>quiet action</span></th>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="line">Show all</button></td>
+          <td><button type="button" class="rostrum-button latch" data-rostrum-look="line" aria-pressed="true">Pinned</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="line" aria-busy="true">Loading</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="line" disabled>Show all</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="line" data-rostrum-tone="danger">Remove</button></td>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="line" data-rostrum-size="small">Show all</button></td></tr>
+        <tr><th>notch, plate<span>icon buttons</span></th>
+          <td><button type="button" class="rostrum-button" data-rostrum-look="notch" aria-label="Notch"></button>
+            <button type="button" class="rostrum-button" data-rostrum-look="plate" aria-label="Plate"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button></td>
+          <td colspan="5" class="note">aria-expanded="true" while their menu is open</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Click a button in the aria-pressed column to latch and release it. The busy light runs while <code>aria-busy="true"</code>, the "↻ Refresh" buttons below the table show it on a click.</p>
+    <div class="spec"><span class="spec-name">aria-busy for one second on a click</span>
+      <button type="button" class="rostrum-button" data-rostrum-look="marks" id="busyDemo">↻ Refresh</button>
+      <button type="button" class="rostrum-button" data-rostrum-look="key" id="busyKey">Apply</button></div>
+  </article>
+
+  <article class="card" id="switches" data-rostrum-lane="0">
+    <h2>Toggle switch</h2>
+    <p class="api"><code>dressSwitch(el)</code><code>.rostrum-switch</code><code>data-rostrum-look</code><span>controls/controls.js</span></p>
+    <div class="spec col"><span class="spec-name">track (default): role="switch" with aria-checked</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false"><span>Flight between tabs</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true"><span>Live numbers</span></div></div>
+    <div class="spec col"><span class="spec-name">lamp: a filter beside its word</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="lamp"><span>Live</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="lamp"><span>Only open</span></div></div>
+    <div class="spec col"><span class="spec-name">check: a box in corner marks</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="check"><span>Include archived</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="check"><span>Show hidden rows</span></div></div>
+    <div class="spec col"><span class="spec-name">bars: five bars light up one after another</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="bars"><span>Stream the feed</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="bars"><span>Write to disk</span></div></div>
+    <div class="spec col"><span class="spec-name">rail: a cursor runs along a hairline</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="rail"><span>Follow the latest</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="rail"><span>Lock the scale</span></div></div>
+    <div class="spec col"><span class="spec-name">dial: a needle turns over a lit arc</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="dial"><span>Auto refresh</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="dial"><span>Night mode</span></div></div>
+    <div class="spec col"><span class="spec-name">readout: a word in corner marks, words from --rostrum-switch-on-word</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="readout"><span>Sound</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="readout"><span>Sync</span></div></div>
+    <div class="spec col"><span class="spec-name">beacon: a diamond in a sight sends out a ring</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="beacon"><span>Watch this object</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="beacon"><span>Pin to the frame</span></div></div>
+    <div class="spec col"><span class="spec-name">core: a line of light between two brackets</span>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="true" data-rostrum-look="core"><span>Power to the charts</span></div>
+      <div class="switch-row" role="switch" tabindex="0" aria-checked="false" data-rostrum-look="core"><span>Glow on the table</span></div></div>
+    <div class="spec col"><span class="spec-name">button with aria-pressed, input type="checkbox"</span>
+      <button type="button" class="switch-row" id="swPressed" aria-pressed="false"><span>Pressed state</span></button>
+      <label class="switch-row"><input type="checkbox" id="swBox"><span>Checkbox</span></label></div>
+    <p class="note">The colour of "on" is <code>--rostrum-switch-on</code>. The row and its label are <span class="own">page CSS</span>.</p>
+  </article>
+
+  <article class="card" id="sliders" data-rostrum-lane="0">
+    <h2>Slider</h2>
+    <p class="api"><code>dressScrubber(input)</code><code>.rostrum-scrubber</code><span>controls/controls.js</span></p>
+    <div class="spec col"><span class="spec-name">lens (default): the marks near the value spread under a lens</span><input type="range" min="0" max="100" value="40"></div>
+    <div class="spec col"><span class="spec-name">data-rostrum-label="volume"</span><input type="range" min="0" max="100" value="65" data-rostrum-label="volume"></div>
+    <div class="spec col"><span class="spec-name">step="0.05"</span><input type="range" min="0" max="2" step="0.05" value="0.75" data-rostrum-label="gain"></div>
+    <div class="spec col"><span class="spec-name">shape: data-rostrum-shape holds counts of equal bins, what stays above the cut is lit and counted</span>
+      <input type="range" min="0" max="1" step="0.01" value="0.62" data-rostrum-look="shape" data-rostrum-label="score" data-rostrum-shape="8558 2832 2031 1719 1512 1250 1156 1110 1032 900 842 904 816 755 788 685 723 657 644 646 577 607 536 560 515 541 526 559 540 535 578 611 657 667 640 632 586 295 113 75 44 30 9 5 1 1 0 0"></div>
+    <div class="spec col"><span class="spec-name">shape with data-rostrum-log and data-rostrum-input: bars by the log of the count, so a tail thousands of times thinner than the peak shows; the field takes the cut</span>
+      <input type="range" min="0" max="1" step="0.001" value="0.7" data-rostrum-look="shape" data-rostrum-log data-rostrum-input data-rostrum-label="score" data-rostrum-shape="31200 52800 46100 38900 31800 25900 21300 17400 14200 11700 9600 7900 6500 5300 4400 3600 3000 2450 2010 1650 1360 1120 920 760 630 520 430 355 295 245 205 170 142 118 99 83 70 59 50 43 37 32 28 25 22 20 18 16 15 14 13 12 12 11 11 10 10 9 9 9 8 8 8 8 7 7 7 7 7 6 6 6 6 6 6 5 5 5 5 5 5 5 5 4 4 4 4 4 4 4 3 3 3 3 2 2 2 1 1 1"></div>
+    <div class="spec col"><span class="spec-name">lens with data-rostrum-input: a field for the number</span><input type="range" min="0" max="500" step="5" value="120" data-rostrum-input data-rostrum-label="limit"></div>
+    <div class="spec col"><span class="spec-name">scale: the value over the needle</span><input type="range" min="0" max="100" value="25" data-rostrum-look="scale"></div>
+    <div class="spec col"><span class="spec-name">scale with data-rostrum-numbers</span><input type="range" min="0" max="100" value="62" data-rostrum-look="scale" data-rostrum-numbers data-rostrum-label="level"></div>
+    <div class="spec col"><span class="spec-name">scale with data-rostrum-input and data-rostrum-ticks="4"</span><input type="range" min="0" max="1" step="0.01" value="0.35" data-rostrum-look="scale" data-rostrum-ticks="4" data-rostrum-numbers data-rostrum-input></div>
+    <div class="spec col"><span class="spec-name">meter: cells lit up to the value</span><input type="range" min="0" max="100" value="55" data-rostrum-look="meter" data-rostrum-label="charge"></div>
+    <div class="spec col"><span class="spec-name">strip: glass lit up to the value</span><input type="range" min="0" max="100" value="35" data-rostrum-look="strip" data-rostrum-label="level"></div>
+    <div class="spec col"><span class="spec-name">disabled</span><input type="range" min="0" max="100" value="50" disabled></div>
+  </article>
+
+  <article class="card" id="ranges" data-rostrum-lane="0">
+    <h2>Dual-handle range</h2>
+    <p class="api"><code>dressSpan(host)</code><code>.rostrum-span</code><span>controls/controls.js</span></p>
+    <div class="spec col"><span class="spec-name">data-rostrum-span around two range inputs</span>
+      <div data-rostrum-span><input type="range" min="0" max="100" value="20"><input type="range" min="0" max="100" value="70"></div></div>
+    <div class="spec col"><span class="spec-name">data-rostrum-label="price"</span>
+      <div data-rostrum-span data-rostrum-label="price"><input type="range" min="0" max="500" step="5" value="120"><input type="range" min="0" max="500" step="5" value="380"></div></div>
+    <div class="spec col"><span class="spec-name">data-rostrum-look="shape": counts between the bounds</span>
+      <div data-rostrum-span data-rostrum-look="shape" data-rostrum-label="hours" data-rostrum-shape="0 0 2 5 18 38 69 135 229 344 505 674 744 763 716 647 547 547 690 806 701 468 241 111"><input type="range" min="0" max="24" value="9"><input type="range" min="0" max="24" value="18"></div></div>
+    <div class="spec col"><span class="spec-name">data-rostrum-look="meter"</span>
+      <div data-rostrum-span data-rostrum-look="meter" data-rostrum-label="hours"><input type="range" min="0" max="24" value="8"><input type="range" min="0" max="24" value="18"></div></div>
+  </article>
+
+  <article class="card" id="segments" data-rostrum-lane="0">
+    <h2>Segmented control</h2>
+    <p class="api"><code>dressSegments(host, options)</code><code>.rostrum-segments</code><code>data-rostrum-look</code><span>controls/controls.js</span></p>
+    <div class="spec col"><span class="spec-name">line (default)</span>
+      <div id="segPlain"><button data-value="day">Day</button><button data-value="week">Week</button><button data-value="month">Month</button></div></div>
+    <div class="spec col"><span class="spec-name">data-rostrum-look="plate"</span>
+      <div id="segPlate" data-rostrum-look="plate"><button data-value="scatter">Scatter</button><button data-value="list">List</button></div></div>
+    <div class="spec col"><span class="spec-name">data-rostrum-look="marks"</span>
+      <div id="segMarks" data-rostrum-look="marks"><button data-value="hour">Hour</button><button data-value="day">Day</button><button data-value="week">Week</button></div></div>
+    <div class="spec col"><span class="spec-name">with a disabled option</span>
+      <div id="segDisabled" data-rostrum-look="plate"><button data-value="draft">Draft</button><button data-value="locked" disabled>Locked</button><button data-value="final">Final</button></div></div>
+    <div class="spec col"><span class="spec-name">remembered with store and key (reload the page)</span>
+      <div id="segKept"><button data-value="list">List</button><button data-value="grid">Grid</button><button data-value="map">Map</button></div></div>
+  </article>
+
+  <article class="card" id="selects" data-rostrum-lane="1" data-rostrum-span="2">
+    <h2>Dropdown</h2>
+    <p class="api"><code>dressSelect(select, options)</code><code>.rostrum-select</code><code>.rostrum-select-list</code><span>controls/controls.js</span></p>
+    <div class="grid2">
+      <div class="spec col"><span class="spec-name">single choice, data-rostrum-select</span>
+        <select data-rostrum-select aria-label="Size"><option>Small</option><option selected>Medium</option><option>Large</option><option>Extra large</option></select></div>
+      <div class="spec col"><span class="spec-name">9 options or more: built-in search</span>
+        <select data-rostrum-select aria-label="City" id="selCity"></select></div>
+      <div class="spec col"><span class="spec-name">data-note on options</span>
+        <select data-rostrum-select aria-label="Folder"><option data-note="128">Inbox</option><option data-note="12">Drafts</option><option data-note="2 304">Archive</option><option data-note="0">Trash</option></select></div>
+      <div class="spec col"><span class="spec-name">with a disabled option</span>
+        <select data-rostrum-select aria-label="Plan"><option>Free</option><option>Team</option><option disabled>Enterprise</option></select></div>
+      <div class="spec col"><span class="spec-name">data-rostrum-look="large"</span>
+        <select data-rostrum-select data-rostrum-look="large" aria-label="Project"><option>Northern lights</option><option>Paper boats</option><option>Quiet harbour</option></select></div>
+      <div class="spec col"><span class="spec-name">data-rostrum-look="line"</span>
+        <select data-rostrum-select data-rostrum-look="line" aria-label="Sort"><option>Newest first</option><option>Oldest first</option><option>By size</option><option>By name, from A to Z</option></select></div>
+      <div class="spec col"><span class="spec-name">a short plate with long choices: the menu folds back to its width</span>
+        <select data-rostrum-select aria-label="Unit"><option>ms</option><option>seconds, rounded to two digits</option><option>minutes and seconds, as 1:05</option></select></div>
+      <div class="spec col"><span class="spec-name">option(value, label) returns markup</span>
+        <select id="selMarkup" aria-label="Status"><option value="ok">Healthy</option><option value="warn">Degraded</option><option value="down">Down</option></select></div>
+      <div class="spec col"><span class="spec-name">multiple, with data-rostrum-all and data-rostrum-none</span>
+        <select multiple data-rostrum-select data-rostrum-all="all colours" data-rostrum-none="no colour" aria-label="Colours"><option selected>Red</option><option selected>Orange</option><option>Yellow</option><option>Green</option><option>Blue</option><option>Violet</option></select></div>
+      <div class="spec col"><span class="spec-name">multiple with data-rostrum-join: any of the picked or every one</span>
+        <select multiple data-rostrum-select data-rostrum-join="or" data-rostrum-all="all tags" data-rostrum-none="no tag" aria-label="Tags"><option selected>Urgent</option><option selected>Billing</option><option>Feedback</option><option>Internal</option></select></div>
+      <div class="spec col"><span class="spec-name">multiple with bulk buttons, says() and live</span>
+        <select multiple id="selBulk" aria-label="Days"><option value="mon" selected>Monday</option><option value="tue" selected>Tuesday</option><option value="wed" selected>Wednesday</option><option value="thu" selected>Thursday</option><option value="fri" selected>Friday</option><option value="sat">Saturday</option><option value="sun">Sunday</option></select></div>
+    </div>
+    <p class="note">The native <code>&lt;select&gt;</code> stays in the page and keeps the value. Its menu is the shared list of <code>openPopup()</code> from <code>controls/popup.js</code>.</p>
+  </article>
+
+  <article class="card" id="menus" data-rostrum-lane="1">
+    <h2>Dropdown menu</h2>
+    <p class="api"><code>dressMenu(button, give)</code><code>openMenu(anchor, menu)</code><code>.rostrum-menu</code><span>controls/menu.js</span></p>
+    <div class="spec"><span class="spec-name">look "words" (default) on a notch button, with a head</span><button type="button" class="rostrum-button" data-rostrum-look="notch" id="menuNotch" aria-label="Actions"></button></div>
+    <div class="spec"><span class="spec-name">look "words" on a plate button, coloured rows (mark)</span><button type="button" class="rostrum-button" data-rostrum-look="plate" id="menuPlate" aria-label="Actions"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button></div>
+    <div class="spec"><span class="spec-name">look "brackets": opens out of the button and folds back</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="menuBrackets">Export as…</button></div>
+    <div class="spec"><span class="spec-name">look "rule": rows on a hairline</span><button type="button" class="rostrum-button" data-rostrum-look="line" id="menuText">Open menu</button></div>
+    <p class="note" id="menuSaid">nothing chosen yet</p>
+  </article>
+
+  <article class="card" id="pagers" data-rostrum-lane="1">
+    <h2>Pagination</h2>
+    <p class="api"><code>new Pager(host, options)</code><code>.rostrum-pager</code><span>controls/pager.js</span></p>
+    <div class="spec col"><span class="spec-name">with the page-size field (focus it for presets)</span><span id="pagerFull"></span></div>
+    <div class="spec col"><span class="spec-name">count: false</span><span id="pagerBare"></span></div>
+    <p class="note" id="pagerSaid">page 1</p>
+  </article>
+</section>
+
+<!-- ======================================================= Filters and search -->
+<section id="t-filters" aria-label="Filters and search">
+  <article class="card" id="facets" data-rostrum-lane="0">
+    <h2>Toggle filter</h2>
+    <p class="api"><code>new Facet(host, options)</code><code>.rostrum-facet</code><span>controls/facet.js</span></p>
+    <div class="spec col"><span class="spec-name">click the word to include, the small word above to exclude</span>
+      <div class="filters" id="facetRow"></div></div>
+    <div class="spec col"><span class="spec-name">the three states side by side</span>
+      <div class="filters" id="facetStates"></div></div>
+    <p class="note">The colour of each filter is its <code>mark</code> option, kept in <code>--rostrum-facet-mark</code>.</p>
+  </article>
+
+  <article class="card" id="lookups" data-rostrum-lane="0">
+    <h2>Autocomplete field</h2>
+    <p class="api"><code>new Lookup(input, options)</code><code>.rostrum-lookup</code><span>controls/lookup.js</span></p>
+    <div class="spec col"><span class="spec-name">type a city: suggestions, facts beside the field, an action</span>
+      <div class="find"><label for="cityFind">City</label><input id="cityFind" autocomplete="off" spellcheck="false"></div></div>
+    <p class="note" id="lookupSaid">nothing picked</p>
+    <p class="note">The input and its label are <span class="own">page CSS</span>.</p>
+  </article>
+
+  <article class="card" id="selection" data-rostrum-lane="0" data-rostrum-span="2">
+    <h2>Text filter bar</h2>
+    <p class="api"><code>new SelectionLine(host, options)</code><code>readQuery()</code><code>writeQuery()</code><code>.rostrum-selection</code><span>controls/selection.js</span></p>
+    <div class="spec col"><span class="spec-name">type open, starred or large (or "not open"), press Enter. Saved filters open under the bar</span>
+      <div id="selectionHost"></div></div>
+  </article>
+
+  <article class="card" id="periods" data-rostrum-lane="1" data-rostrum-span="2">
+    <h2>Date range picker</h2>
+    <p class="api"><code>new PeriodPicker(host, options)</code><code>.rostrum-period</code><span>controls/calendar.js, controls/clock.js</span></p>
+    <div class="spec col"><span class="spec-name">with time-of-day sliders. Click the line between the dates to open the calendar</span>
+      <div id="periodFull"></div></div>
+    <div class="spec col"><span class="spec-name">dates: true (no time of day)</span>
+      <div id="periodDates"></div></div>
+    <p class="note" id="periodSaid">no period picked</p>
+  </article>
+</section>
+
+<!-- ======================================================= Tables and numbers -->
+<section id="t-data" aria-label="Tables and numbers">
+  <article class="card" id="readings" data-rostrum-lane="0">
+    <h2>Animated numbers</h2>
+    <p class="api"><code>data-rostrum-reading</code><code>fx.reading</code><span>draw/digits.js, draw/fx.js</span></p>
+    <div class="readings">
+      <div data-rostrum-reading><div data-label>Visitors</div><div data-value id="readA">12 480</div></div>
+      <div data-rostrum-reading><div data-label>Orders</div><div data-value id="readB">318</div></div>
+      <div data-rostrum-reading><div data-label>Rate</div><div data-value id="readC">2.55%</div></div>
+      <div data-rostrum-reading><div data-label>Uptime</div><div data-value id="readD">99.98</div></div>
+    </div>
+    <p class="buttons"><button type="button" class="rostrum-button" data-rostrum-look="marks" id="readChange">Change the values</button></p>
+    <p class="note">Only the digits that changed move. The label and value styles are <span class="own">page CSS</span>.</p>
+  </article>
+
+  <article class="card" id="levels" data-rostrum-lane="0">
+    <h2>Value level</h2>
+    <p class="api"><code>.rostrum-level</code><code>data-rostrum-level</code><code>data-rostrum-look</code><span>rostrum.css</span></p>
+    <div class="spec"><span class="spec-name">ink (default)</span><span><span class="rostrum-level">0.4120</span> · <span class="rostrum-level" data-rostrum-level="raised">0.9731</span> · <span class="rostrum-level" data-rostrum-level="high">0.9984</span></span></div>
+    <div class="spec"><span class="spec-name">glow</span><span><span class="rostrum-level" data-rostrum-look="glow">0.4120</span> · <span class="rostrum-level" data-rostrum-look="glow" data-rostrum-level="raised">0.9731</span> · <span class="rostrum-level" data-rostrum-look="glow" data-rostrum-level="high">0.9984</span></span></div>
+    <div class="spec"><span class="spec-name">mark</span><span><span class="rostrum-level" data-rostrum-look="mark">0.4120</span> · <span class="rostrum-level" data-rostrum-look="mark" data-rostrum-level="raised">0.9731</span> · <span class="rostrum-level" data-rostrum-look="mark" data-rostrum-level="high">0.9984</span></span></div>
+    <p class="note">The page decides which level a number has passed. Colours come from <code>--rostrum-raised</code> and <code>--rostrum-high</code>.</p>
+  </article>
+
+  <article class="card" id="rowMarks" data-rostrum-lane="0">
+    <h2>Row mark</h2>
+    <p class="api"><code>data-rostrum-mark</code><span>rostrum.css</span></p>
+    <table>
+      <thead><tr><th>Item</th><th>Group</th><th>Score</th></tr></thead>
+      <tbody>
+        <tr><td>north-04.jpg</td><td>maple</td><td>0.71</td></tr>
+        <tr data-rostrum-mark="raised"><td>north-05.jpg</td><td>birch</td><td>0.64</td></tr>
+        <tr><td>north-06.jpg</td><td>oak</td><td>0.58</td></tr>
+        <tr data-rostrum-mark="high"><td>north-07.jpg</td><td>pine</td><td>0.93</td></tr>
+      </tbody>
+    </table>
+    <p class="note">The page decides which rows to mark: <code>raised</code> for a row someone changed, <code>high</code> for one that needs a look.</p>
+  </article>
+
+  <article class="card" id="sharesCard" data-rostrum-lane="0">
+    <h2>Proportion bars</h2>
+    <p class="api"><code>shareColumns(shares)</code><code>shareRows(shares)</code><code>.rostrum-shares</code><span>charts/shares.js</span></p>
+    <div class="spec"><span class="spec-name">shareColumns: compact, for a table cell</span><span id="sharesCompact"></span></div>
+    <div class="spec col"><span class="spec-name">shareRows: full, with names and figures</span><div id="sharesFull"></div></div>
+    <p class="note">Colours come from <code>--rostrum-share-low</code> and <code>--rostrum-share-high</code>.</p>
+  </article>
+
+  <article class="card" id="scrolling" data-rostrum-lane="0">
+    <h2>Scrollable area</h2>
+    <p class="api"><code>data-rostrum-fill</code><code>.rostrum-fill</code><span>table/object.js, rostrum.css</span></p>
+    <div class="scroll" data-rostrum-fill><table><thead><tr><th>#</th><th>File</th><th class="n">Size</th></tr></thead><tbody class="scrollRows"></tbody></table></div>
+    <p class="note">Resize this object from its menu and the scrollable area takes the new height: the object gets <code>.rostrum-sized</code> and the area <code>.rostrum-fill</code>.</p>
+  </article>
+
+  <article class="card" id="scrollbars" data-rostrum-lane="1" data-rostrum-span="2">
+    <h2>Scrollbars</h2>
+    <p class="api"><code>data-rostrum-scroll</code><span>rostrum.css</span></p>
+    <div class="bars">
+      <div class="spec col"><span class="spec-name">fill (default, any box that scrolls): fills as it scrolls, press or drag it</span><ol class="scroll small fileList"></ol></div>
+      <div class="spec col"><span class="spec-name">capsule: a vessel the size of a thumb runs down and fills</span><ol class="scroll small fileList" data-rostrum-scroll="capsule"></ol></div>
+      <div class="spec col"><span class="spec-name">capsule across and down</span><div class="scroll small both" data-rostrum-scroll="capsule"><ol class="fileList"></ol></div></div>
+      <div class="spec col"><span class="spec-name">gauge: a mark per screen of the content</span><ol class="scroll small fileList" data-rostrum-scroll="gauge"></ol></div>
+      <div class="spec col"><span class="spec-name">beam: a trail as long as the speed</span><ol class="scroll small fileList" data-rostrum-scroll="beam"></ol></div>
+      <div class="spec col"><span class="spec-name">gauge across and down</span><div class="scroll small both" data-rostrum-scroll="gauge"><ol class="fileList"></ol></div></div>
+      <div class="spec col"><span class="spec-name">hair: the thin bar of the browser</span><ol class="scroll small fileList" data-rostrum-scroll="hair"></ol></div>
+      <div class="spec col"><span class="spec-name">rail</span><ol class="scroll small fileList" data-rostrum-scroll="rail"></ol></div>
+      <div class="spec col"><span class="spec-name">ticks</span><ol class="scroll small fileList" data-rostrum-scroll="ticks"></ol></div>
+      <div class="spec col"><span class="spec-name">"gauge quiet": quiet on any look, it shows under the pointer and while it moves</span><ol class="scroll small fileList" data-rostrum-scroll="gauge quiet"></ol></div>
+      <div class="spec col"><span class="spec-name">none</span><ol class="scroll small fileList" data-rostrum-scroll="none"></ol></div>
+    </div>
+  </article>
+
+  <article class="card" id="unfolding" data-rostrum-lane="1" data-rostrum-span="2">
+    <h2>Expandable rows</h2>
+    <p class="api"><code>unfold(row, card)</code><code>onPress(el, act)</code><code>.rostrum-unfold</code><code>data-rostrum-part</code><span>controls/unfold.js</span></p>
+    <p class="note">Click a row. Its name and its proportion bars fly into the card. Click the card's Close button or press Escape to collapse it. Text in a row can still be selected.</p>
+    <table id="rowsTable"><thead><tr><th>Name</th><th>Breakdown</th><th class="n">Total</th></tr></thead><tbody id="rowsBody"></tbody></table>
+    <p class="note">The table itself is <span class="own">page CSS</span>.</p>
+  </article>
+</section>
+
+<!-- ======================================================= Images -->
+<section id="t-pictures" aria-label="Images">
+  <article class="card" id="galleryCard" data-rostrum-lane="0" data-rostrum-span="2">
+    <h2>Image gallery</h2>
+    <p class="api"><code>new Gallery(host, options)</code><code>.rostrum-gallery</code><code>.rostrum-picture</code><span>pictures/gallery.js</span></p>
+    <p class="note">Click a picture to select it, drag across several, or Shift-click for a range. The bar switches between grid and rows. Hover a picture for its breakdown, its menu and the enlarge button.</p>
+    <div id="gallery"></div>
+  </article>
+
+  <article class="card" id="galleryParts" data-rostrum-lane="1">
+    <h2>Parts of the gallery</h2>
+    <table>
+      <thead><tr><th>Part</th><th>Name in the code</th></tr></thead>
+      <tbody>
+        <tr><td>Toolbar</td><td><code>.rostrum-gallery-bar</code></td></tr>
+        <tr><td>Grid or rows layout</td><td><code>options.layout</code>, <code>.rostrum-gallery-rows</code></td></tr>
+        <tr><td>Thumbnail size slider</td><td><code>options.columns</code>, <code>dressScrubber</code></td></tr>
+        <tr><td>Page size and pager</td><td><code>options.pages</code>, <code>Pager</code> with <code>count: false</code></td></tr>
+        <tr><td>Selection tick</td><td><code>.rostrum-picture-pick</code>, <code>.rostrum-picked</code></td></tr>
+        <tr><td>Colour at the left edge</td><td><code>picture.mark</code></td></tr>
+        <tr><td>Strip under the picture</td><td><code>picture.shares</code>, <code>.rostrum-picture-shares</code></td></tr>
+        <tr><td>Breakdown on hover</td><td><code>.rostrum-picture-bars</code>, <code>options.bars</code></td></tr>
+        <tr><td>Status badge</td><td><code>picture.stamp</code>, <code>.rostrum-picture-stamp</code></td></tr>
+        <tr><td>Per-image menu</td><td><code>options.menu</code>, <code>.rostrum-picture-more</code></td></tr>
+        <tr><td>Enlarge button</td><td><code>enlargeButton()</code>, <code>.rostrum-picture-enlarge</code></td></tr>
+        <tr><td>Bulk action bar</td><td><code>options.pickBar</code>, <code>.rostrum-pickbar</code></td></tr>
+        <tr><td>Select all pages</td><td><code>options.everything()</code></td></tr>
+        <tr><td>Lightbox</td><td><code>PictureView</code>, <code>.rostrum-gallery-view</code> (pictures/enlarge.js)</td></tr>
+      </tbody>
+    </table>
+    <p class="note" id="gallerySaid">no action yet</p>
+  </article>
+</section>
+
+<!-- ======================================================= Charts -->
+<section id="t-charts" aria-label="Charts">
+  <article class="card" id="columns" data-rostrum-lane="0" data-rostrum-span="2">
+    <h2>Bar chart</h2>
+    <p class="api"><code>ChartCore.frame</code><code>ChartCore.column</code><code>ChartCore.swap</code><code>ChartCore.bandHover</code><span>charts/charts.js</span></p>
+    <div id="chartSet"><button data-value="a">Dataset A</button><button data-value="b">Dataset B</button><button data-value="c">Dataset C</button></div>
+    <div class="chart"><div class="plot" id="columnsPlot"></div></div>
+    <p class="note">Switch the dataset: each bar keeps its key and springs to its new height. The hover line is <code>.rostrum-chart-cross</code>, the tooltip is <code>.rostrum-tip</code>, the grid is <code>frame.gridRow()</code>.</p>
+  </article>
+
+  <article class="card" id="boxes" data-rostrum-lane="1" data-rostrum-span="2">
+    <h2>Box plot and legend</h2>
+    <p class="api"><code>ChartCore.box</code><code>ChartCore.legend</code><code>.rostrum-chart-legend</code><span>charts/charts.js</span></p>
+    <div class="chart"><div class="plot" id="boxesPlot"></div></div>
+    <div id="boxesLegend"></div>
+  </article>
+
+  <article class="card" id="points" data-rostrum-lane="1">
+    <h2>Point labels</h2>
+    <p class="api"><code>&lt;title&gt;</code> in an SVG shape<code>#rostrumPointTip</code><span>frame/popups.js</span></p>
+    <svg class="points" viewBox="0 0 600 160" fill="none" stroke="currentColor">
+      <path d="M0 130 L100 98 L200 112 L300 64 L400 78 L500 34 L600 48"/>
+      <g fill="currentColor" stroke="none">
+        <circle cx="100" cy="98" r="6"><title>Monday: 98 visits</title></circle>
+        <circle cx="300" cy="64" r="6"><title>Wednesday: 164 visits</title></circle>
+        <circle cx="500" cy="34" r="6"><title>Friday: 212 visits</title></circle>
+      </g>
+    </svg>
+    <p class="note">Hover a point. The line and the points are <span class="own">page CSS</span>.</p>
+  </article>
+</section>
+
+<!-- ======================================================= Popups and tooltips -->
+<section id="t-popups" aria-label="Popups and tooltips">
+  <article class="card" id="tooltips" data-rostrum-lane="0">
+    <h2>Tooltips</h2>
+    <p class="api"><code>title</code> attribute<code>.rostrum-tip</code><code>#rostrumPointTip</code><span>frame/popups.js</span></p>
+    <div class="spec"><span class="spec-name">a title that adds something</span><span class="hint" title="Last synced 4 minutes ago">Sync status</span></div>
+    <div class="spec"><span class="spec-name">several lines</span><span class="hint" title="Line one&#10;Line two&#10;Line three">Three lines</span></div>
+    <div class="spec"><span class="spec-name">a title equal to the text: no tooltip</span><span class="hint" title="Same words">Same words</span></div>
+    <div class="spec"><span class="spec-name">text cut by an ellipsis: tooltip again</span><span class="hint cut" title="A long file name that does not fit">A long file name that does not fit</span></div>
+  </article>
+
+  <article class="card" id="popupsCard" data-rostrum-lane="0">
+    <h2>Popup</h2>
+    <p class="api"><code>data-rostrum-popup</code><code>data-rostrum-appear</code><code>data-rostrum-sharp</code><span>frame/popups.js, frame/focus.js</span></p>
+    <div class="popup-pair">
+      <div class="spec col"><span class="spec-name">default: blur around it, text typed out</span>
+        <button type="button" class="rostrum-button" data-rostrum-look="marks" data-popup="popA" aria-expanded="false">Open popup</button>
+        <div class="popup" id="popA" data-rostrum-popup hidden><p>A popup has no background panel.</p><p>The content around it is blurred while it is open.</p></div></div>
+      <div class="spec col"><span class="spec-name">data-rostrum-appear="rise"</span>
+        <button type="button" class="rostrum-button" data-rostrum-look="marks" data-popup="popB" aria-expanded="false">Open popup</button>
+        <div class="popup" id="popB" data-rostrum-popup data-rostrum-appear="rise" hidden><p>This one slides in at once.</p><p>Its text is not typed out.</p></div></div>
+    </div>
+    <p class="note">Escape or a click elsewhere closes them. Opening and closing is the page's job. The switch "Menus and tips appear" in the settings turns the animation off.</p>
+  </article>
+
+  <article class="card" id="dialogs" data-rostrum-lane="1">
+    <h2>Dialog</h2>
+    <p class="api"><code>&lt;dialog&gt;</code> on the plane<span>index.js</span></p>
+    <p class="buttons"><button type="button" class="rostrum-button" data-rostrum-look="marks" id="dialogButton">Open a dialog</button></p>
+    <p class="note">The dialog and its backdrop are <span class="own">page CSS</span>.</p>
+  </article>
+
+  <article class="card" id="engineMenus" data-rostrum-lane="1">
+    <h2>Menus of the engine</h2>
+    <table>
+      <thead><tr><th>Menu</th><th>Name in the code</th><th>How to open</th></tr></thead>
+      <tbody>
+        <tr><td>Object menu button</td><td><code>#rostrumNotch</code></td><td>hover the top of an object's right edge</td></tr>
+        <tr><td>Object menu</td><td><code>#rostrumTray</code>, table/tray.js</td><td>click that button, or Shift+F10</td></tr>
+        <tr><td>Settings</td><td><code>#rostrumCorner</code>, <code>#rostrumSettings</code>, frame/settings.js</td><td>bottom right corner of the screen</td></tr>
+        <tr><td>Snapshots</td><td><code>.rostrum-shot</code></td><td>inside the settings menu</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Their text comes from the <code>strings</code> option, see <code>STRINGS</code> in <code>index.js</code>.</p>
+  </article>
+</section>
+
+<!-- ======================================================= Objects and effects -->
+<section id="t-objects" aria-label="Objects and effects">
+  <article class="card" id="states" data-rostrum-lane="0">
+    <h2>Object states</h2>
+    <p class="api"><code>rostrum.objectOf(el)</code><code>.rostrum-on-table</code><span>table/object.js</span></p>
+    <div class="spec col"><span class="spec-name">togglePin(): .rostrum-pinned</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="statePin">Pin to the viewport</button></div>
+    <div class="spec col"><span class="spec-name">setScale(z)</span><div class="buttons"><button type="button" class="rostrum-button" data-rostrum-look="marks" data-scale="0.8">80%</button><button type="button" class="rostrum-button" data-rostrum-look="marks" data-scale="1">100%</button><button type="button" class="rostrum-button" data-rostrum-look="marks" data-scale="1.25">125%</button></div></div>
+    <div class="spec col"><span class="spec-name">setSize(w, h)</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="stateSize">Make it 520 by 620</button></div>
+    <div class="spec col"><span class="spec-name">reset()</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="stateReset">Reset this object</button></div>
+    <p class="note">The same actions are in the object menu, together with Move, Change size and To workbench. While an object is carried it has <code>.rostrum-lifted</code>.</p>
+  </article>
+
+  <article class="card" id="loading" data-rostrum-lane="0">
+    <h2>Loading and highlight</h2>
+    <p class="api"><code>rostrum.updating()</code><code>pointAt()</code><code>writeIn()</code><code>drawAgain()</code><code>drawContent()</code><span>draw/updates.js, draw/fx.js</span></p>
+    <div class="spec col"><span class="spec-name">updating(target, promise)</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="fxUpdating">Refresh for 2 seconds</button></div>
+    <div class="spec col"><span class="spec-name">data-rostrum-busy</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="fxBusy">Calculate for 4 seconds</button><p id="fxBusyText">Nothing is being calculated.</p></div>
+    <div class="spec col"><span class="spec-name">pointAt(el)</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="fxPoint">Highlight the line below</button><p id="fxTarget">This line gets a short light under it.</p></div>
+    <div class="spec col"><span class="spec-name">writeIn(el)</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="fxWrite">Type new text</button><p id="fxWritten">Text that was changed in place is typed out again.</p></div>
+    <div class="spec col"><span class="spec-name">drawContent(el)</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="fxContent">Replace the content</button></div>
+    <div class="spec col"><span class="spec-name">drawAgain(el)</span><button type="button" class="rostrum-button" data-rostrum-look="marks" id="fxAgain">Hide and show the neighbour</button></div>
+  </article>
+
+  <article class="card" id="roomCard" data-rostrum-lane="0">
+    <h2>Scene lighting</h2>
+    <p class="api"><code>rostrum.roomLight([r, g, b])</code><span>scene/scene.js</span></p>
+    <div id="roomSeg"><button data-value="1,1,1">As built</button><button data-value="0.6,0.62,0.66">Dim</button><button data-value="1.15,0.9,0.7">Warm</button><button data-value="0.7,0.95,1.2">Cold</button></div>
+  </article>
+
+  <article class="card" id="tintCold" data-rostrum-lane="1" data-tint="cold">
+    <h2>Glow: default</h2>
+    <p class="api"><code>tint(el)</code> returns <code>{color, strength}</code><span>index.js, scene/emitters.js</span></p>
+    <p class="note">color [0.52, 0.8, 1], strength 0.62</p>
+  </article>
+  <article class="card" id="tintGreen" data-rostrum-lane="1" data-tint="green">
+    <h2>Glow: green</h2>
+    <p class="note">color [0.5, 1, 0.7], strength 0.9</p>
+  </article>
+  <article class="card" id="tintAmber" data-rostrum-lane="1" data-tint="amber" data-edge="true">
+    <h2>Glow: amber, from the left edge</h2>
+    <p class="note">color [1, 0.78, 0.4], strength 0.9, edge: true</p>
+  </article>
+  <article class="card" id="tintRed" data-rostrum-lane="1" data-tint="red">
+    <h2>Glow: red</h2>
+    <p class="note">color [1, 0.45, 0.4], strength 0.9</p>
+  </article>
+
+  <article class="card" id="accentsCard" data-rostrum-lane="1">
+    <h2>Accents</h2>
+    <p class="api"><code>accents</code> option<span>scene/emitters.js</span></p>
+    <div class="accent-row"><span class="accent">Lit on its own</span><span>Not an accent</span><span class="accent">Lit on its own</span></div>
+    <p class="note">Elements that match the selector get their own light inside the object.</p>
+  </article>
+
+  <article class="card" id="frameParts" data-rostrum-lane="1" data-rostrum-span="2">
+    <h2>Frame UI</h2>
+    <table>
+      <thead><tr><th>Part</th><th>Name in the code</th><th>Where to look</th></tr></thead>
+      <tbody>
+        <tr><td>Vignette and corner marks</td><td><code>#rostrumLens</code>, <code>chrome.lens</code>, <code>chrome.viewfinder</code></td><td>the edges and corners of the screen</td></tr>
+        <tr><td>Tab bar marker</td><td><code>#rostrumRailMark</code>, frame/maps.js</td><td>the line under the active tab, it travels during a flight</td></tr>
+        <tr><td>Tab minimap</td><td><code>#rostrumTabMap</code>, <code>chrome.maps</code></td><td>left edge of the screen, or press M</td></tr>
+        <tr><td>Table map</td><td><code>.rostrum-table-map</code></td><td>bottom right, above the settings corner</td></tr>
+        <tr><td>Tab names on the table</td><td><code>groundNames</code></td><td>zoom out with Ctrl + wheel</td></tr>
+        <tr><td>Jump bar</td><td><code>new Stops(bar)</code>, <code>.rostrum-stops</code>, frame/stops.js</td><td>move the pointer to the bottom edge</td></tr>
+        <tr><td>Edge gradient</td><td><code>addGround()</code>, <code>.rostrum-ground</code>, frame/ground.js</td><td>the dark band behind the tab bar at the top</td></tr>
+        <tr><td>Workbench</td><td><code>workbench</code> option, table/workbench.js</td><td>"To workbench" in any object menu, then the first tab on the table</td></tr>
+        <tr><td>Profiler status line</td><td><code>runDiagnostic()</code>, <code>.rostrum-diag</code>, lib/diagnose.js</td><td>shown while the speed check runs</td></tr>
+      </tbody>
+    </table>
+  </article>
+</section>
+
+<!-- ======================================================= Tokens -->
+<section id="t-tokens" aria-label="Tokens">
+  <article class="card" id="colours" data-rostrum-lane="0" data-rostrum-span="2">
+    <h2>Colour tokens</h2>
+    <p class="api"><code>:root[data-rostrum]</code> custom properties<span>rostrum.css</span></p>
+    <div class="swatches" id="swatches"></div>
+  </article>
+
+  <article class="card" id="type" data-rostrum-lane="1">
+    <h2>Fonts</h2>
+    <p class="api"><code>--rostrum-font</code><code>--rostrum-mono</code><span>rostrum.css</span></p>
+    <p class="type-sample" style="font-family:var(--rostrum-font)">Sans: The quick brown fox 0123456789</p>
+    <p class="note" id="fontSans"></p>
+    <p class="type-sample" style="font-family:var(--rostrum-mono)">Mono: The quick brown fox 0123456789</p>
+    <p class="note" id="fontMono"></p>
+  </article>
+
+  <article class="card" id="glows" data-rostrum-lane="1">
+    <h2>Glow tokens</h2>
+    <p class="api"><code>--rostrum-label-glow</code><code>--rostrum-line-glow</code><span>rostrum.css</span></p>
+    <div class="spec"><span class="spec-name">--rostrum-label-glow (text-shadow)</span><span style="text-shadow:var(--rostrum-label-glow)">Glowing text</span><span style="text-shadow:none">Plain text</span></div>
+    <div class="spec"><span class="spec-name">--rostrum-line-glow (box-shadow)</span><span class="glow-box" style="box-shadow:inset 0 0 0 1px var(--rostrum-hair-strong), var(--rostrum-line-glow)"></span><span class="glow-box" style="box-shadow:inset 0 0 0 1px var(--rostrum-hair-strong)"></span></div>
+    <div class="spec"><span class="spec-name">--rostrum-hair, --rostrum-hair-strong</span><span class="hair" style="background:var(--rostrum-hair)"></span><span class="hair" style="background:var(--rostrum-hair-strong)"></span></div>
+  </article>
+</section>
+
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <h2 id="dialogTitle">A dialog</h2>
+  <p>It lives on the plane but opens above the viewport. Press Escape to close it.</p>
+  <form method="dialog"><button type="submit" class="rostrum-button" data-rostrum-look="marks">Close</button></form>
+</dialog>
+
+</div>
+</main>
+<script src="../charts/charts.js"></script>
+<script type="module" src="showcase.js"></script>
+</body>
+</html>

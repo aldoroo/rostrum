@@ -26,6 +26,7 @@ const SCRATCH_TEXELS = 2048;
 const SCRATCH_TEXELS_LITE = 1024;
 // frames this soon after a long task say nothing about the GPU
 const BUSY_MS = 250;
+const POLL_GAP_MS = 500;
 // a rise of the render scale waits for the camera to rest this long, a canvas of a new size can cost a frame
 const REST_MS = 400;
 // a new accent light rises over this time, along with the figure it lights
@@ -57,6 +58,9 @@ const RISE = 1 + 2 * OVER;
 const SLOW_DRAW_MS = 100;
 const SLOW_DRAWS = 5;
 const QUICK_DRAWS = 60;
+// without a GPU a picture is drawn in bands, one in a frame, a band takes about this long and a picture no more than this many frames
+const BAND_MS = 8;
+const BAND_MOST_FRAMES = 24;
 // a draw is slow only if this many looks found it unfinished, one late look says nothing
 const SLOW_LOOKS = 2;
 // a moving table with a GPU is drawn again once the eye would step this many pixels, or after this long at the latest
@@ -67,7 +71,7 @@ const STEP_MOST_MS = 29;
 const LEAD = 0.8;
 // the time between two draws of a moving table is taken as no longer than this when the place of the eye is counted ahead
 const EYE_AHEAD_MOST_MS = 80;
-// ритм екрана міряється стількома порожніми кадрами, поки стіл не малює, і знову через хвилину, бо вікно могли перенести на інший екран
+// the rhythm of the display is taken from this many empty frames while the table rests, a lite table counts against it and takes it again every minute, because the window may have moved to another display
 const PROBE_FRAMES = 24;
 const PROBE_EVERY_MS = 60000;
 
@@ -237,7 +241,8 @@ void main(){
     float per=2.*(q.z+q.w),top=abs(l.y),right=abs(l.x-q.z),bottom=abs(l.y-q.w),leftSide=abs(l.x),least=min(min(top,right),min(bottom,leftSide));
     float along=least==top?l.x:least==right?q.z+l.y:least==bottom?q.z+q.w+q.z-l.x:per-l.y;
     float behind=mod(head*per-along+per,per);
-    float tail=exp(-behind/190.);
+    // the light fades ahead of its point too, a glow cut off there would show as a straight edge
+    float tail=max(exp(-behind/190.),exp(-(per-behind)/16.));
     lit+=scanLight*tail*(fall(2.4,.8,abs(d))*.62+.05*exp(-abs(d)/14.));
   }
   // objects dim the lamp reflections, so text on an object never stands on a bright lamp
@@ -316,6 +321,21 @@ function paintScratches(texels) {
   return worn;
 }
 
+/** @type {HTMLCanvasElement | null} */
+let tile = null;
+
+/* The tile is the same for every scene of a page and slow to paint without a GPU, so the next table takes the one painted for the last */
+function scratchTile(texels) {
+  if (tile && tile.width === texels) return tile;
+  const painted = paintScratches(texels);
+  // a GPU that was reset leaves a canvas empty
+  painted.addEventListener('contextlost', () => {
+    if (tile === painted) tile = null;
+  });
+  tile = painted;
+  return painted;
+}
+
 function compileProgram(gl, material) {
   const compile = (type, source, name) => {
     const shader = gl.createShader(type);
@@ -337,25 +357,35 @@ export {NAME_ABOVE};
 
 export class Scene {
   /* isLaid(tab) says whether a tab lies on the table right now, rampOf(owner, clock) how far the light of an object has come on, onDrawn(view) runs after each draw */
-  constructor({camera, isLaid, rampOf, material, onDrawn, scans = (/** @type {number} */ _clock) => [], trace, report}) {
+  constructor({camera, isLaid, rampOf, material, onDrawn, onPause = () => {}, scans = (/** @type {number} */ _clock) => [], trace, report}) {
     this.camera = camera;
     this.isLaid = isLaid;
     this.rampOf = rampOf;
     this.material = material;
     this.onDrawn = onDrawn;
+    this.onPause = onPause;
     this.trace = trace;
     this.report = report;
     /** @type {WebGL2RenderingContext | null} */
     this.gl = null;
+    this.lost = false;
     /** @type {any} */
     this.canvas = null;
     this.scans = scans;
     /** @type {Record<string, any>} */
     this.uniforms = {};
+    // the picture being drawn in bands, the texture its bands go to and how long a row of a band takes, see band
+    /** @type {{picture: any, row: number, asked: boolean} | null} */
+    this.pass = null;
+    /** @type {{frame: WebGLFramebuffer, texture: WebGLTexture, wide: number, tall: number} | null} */
+    this.sheet = null;
+    this.bandRows = 0;
+    this.rowMs = Infinity;
     this.frame = 0;
+    this.watchFrame = 0;
     /** @type {Record<string, any[]>} */
-    this.emitters_ = {};
-    this.offsets = {};
+    this.emitters_ = Object.create(null);
+    this.offsets = Object.create(null);
     this.seams = {x: new Float32Array(0), y: new Float32Array(0)};
     /** @type {{text: string, x: number, y: number}[]} */
     this.names = [];
@@ -385,15 +415,17 @@ export class Scene {
     this.drawnWhole = false;
     this.waiting = null;
     this.drawBegan = -Infinity;
+    this.polledAt = -Infinity;
     this.drawTook = 0;
+    // when the picture on the canvas was begun
+    this.pictureAt = -Infinity;
     // the margin past the frame in pixels of the page and in pixels of the canvas
     this.margin = {x: 0, y: 0};
     this.inset = {x: 0, y: 0};
     this.over = OVER;
     this.carriedBy = '';
-    // the time between the last two draws of a moving table, and the place of the eye the last draw was made for
+    // the time between the last two draws of a moving table
     this.drawEvery = 30;
-    this.eyed = null;
     this.slowDraws = 0;
     this.quickDraws = 0;
     // how many times the end of the draw under way was looked for and not found
@@ -401,24 +433,24 @@ export class Scene {
     // the camera at the last draw and how far in frame pixels it may go before a moving table is drawn again
     this.stood = null;
     this.step = STEP_PX;
+    this.visibility = () => {
+      this.forgetTiming();
+      this.pass = null;
+      if (!document.hidden) this.request();
+    };
+  }
+
+  get active() {
+    return !!this.gl && !this.lost;
   }
 
   start() {
-    if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
-      this.busy = new PerformanceObserver(() => {
-        this.lastBusy = performance.now();
-      });
-      this.busy.observe({entryTypes: ['longtask']});
-    }
     const canvas = document.createElement('canvas');
     canvas.id = 'rostrumCanvas';
     canvas.setAttribute('aria-hidden', 'true');
     const gl = canvas.getContext('webgl2', {antialias: false, alpha: false});
     if (!gl) throw new Error('scene: this browser gives no WebGL2 context, the table cannot be rendered');
     this.canvas = canvas;
-    this.setup(gl);
-    this.gl = gl;
-    document.body.prepend(canvas);
     const names = gl.getExtension('WEBGL_debug_renderer_info');
     this.gpuName = names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL)) : '';
     // with software rendering the table starts at its lowest scale, its long tasks would hide the slowness from keepUp
@@ -429,44 +461,96 @@ export class Scene {
       this.share = 0;
       console.warn(`${wallClock()} scene: no GPU, ${this.gpuName}, the table is drawn at the lowest scale with fewer lights, less often than the frames come, and the browser carries its picture in between`);
     }
+    this.gl = gl;
+    try {
+      this.setup(gl);
+    } catch (error) {
+      this.stop();
+      throw error;
+    }
+    if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+      this.busy = new PerformanceObserver(() => {
+        this.lastBusy = performance.now();
+      });
+      this.busy.observe({entryTypes: ['longtask']});
+    }
+    document.addEventListener('visibilitychange', this.visibility);
+    document.body.prepend(canvas);
     // a scene that was stopped and started again has a new canvas, what happens to the old one is not about the table any more
     canvas.addEventListener('webglcontextlost', (/** @type {Event} */ e) => {
       if (!this.gl || this.canvas !== canvas) return;
-      this.trace('gl.lost');
-      this.report('scene.gl', new Error('the WebGL context of the table was lost'));
       e.preventDefault();
+      this.lost = true;
+      this.pause();
+      this.trace('gl.lost');
+      tile = null;
+      this.report('scene.gl', new Error('the WebGL context of the table was lost'));
     });
     // a phone takes the GPU away from a background page, so everything is rebuilt when the context comes back
     canvas.addEventListener('webglcontextrestored', () => {
-      if (this.canvas !== canvas) return;
+      if (this.canvas !== canvas || this.gl !== gl) return;
       this.trace('gl.restored');
-      this.setup(gl);
+      try {
+        this.setup(gl);
+      } catch (error) {
+        this.stop();
+        this.report('scene.restore', error);
+        return;
+      }
       this.resize();
-      this.request();
+      this.probeDisplay();
     });
     this.resize();
     this.probeDisplay();
   }
 
-  stop() {
+  forgetTiming() {
+    this.drawBegan = -Infinity;
+    this.drawTook = 0;
+    this.bandRows = 0;
+    this.lastDraw = 0;
+  }
+
+  pause() {
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = 0;
+    if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
+    this.watchFrame = 0;
     clearTimeout(this.riseTimer);
+    this.rising = null;
     clearTimeout(this.probeTimer);
     if (this.probeFrame) cancelAnimationFrame(this.probeFrame);
     this.probeFrame = 0;
+    if (this.active && this.waiting) this.gl.deleteSync(this.waiting);
+    this.waiting = null;
+    this.pass = null;
+    this.sheet = null;
+    this.flashes.length = 0;
+    this.onPause();
+  }
+
+  stop() {
+    document.removeEventListener('visibilitychange', this.visibility);
     if (this.busy) this.busy.disconnect();
     if (!this.gl) return;
+    this.pause();
     const lose = this.gl.getExtension('WEBGL_lose_context');
     this.gl = null;
     if (lose) lose.loseContext();
     this.canvas.remove();
+    this.canvas = null;
   }
 
   setup(gl) {
     // a context that came back knows nothing of the draw that was under way
+    this.lost = false;
+    this.forgetTiming();
+    this.carriedBy = '';
     this.waiting = null;
     this.drawn = null;
+    this.drawnWhole = false;
+    this.pass = null;
+    this.sheet = null;
     const program = compileProgram(gl, this.material);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -474,7 +558,7 @@ export class Scene {
     gl.enableVertexAttribArray(corner);
     gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, paintScratches(this.lite ? SCRATCH_TEXELS_LITE : SCRATCH_TEXELS));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, scratchTile(this.lite ? SCRATCH_TEXELS_LITE : SCRATCH_TEXELS));
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
@@ -497,7 +581,7 @@ export class Scene {
 
   resize() {
     const {gl, canvas} = this;
-    if (!gl) return;
+    if (!this.active) return;
     const highest = this.highestRatio(), ratio = Math.min(highest, Math.max(LOWEST_RATIO, highest * this.share));
     // the margin is whole pixels of the canvas around the pixels a canvas without it would have, so the part in the frame is drawn in the same points
     const inner = {x: Math.round(innerWidth * ratio), y: Math.round(innerHeight * ratio)};
@@ -510,17 +594,16 @@ export class Scene {
       canvas.height = height;
       gl.viewport(0, 0, width, height);
       this.drawn = null;
+      // the bands of a picture of the old size would not fill the new canvas
+      this.pass = null;
     }
-    if (margin.x !== this.margin.x || margin.y !== this.margin.y) {
-      canvas.style.width = `${innerWidth + 2 * margin.x}px`;
-      canvas.style.height = `${innerHeight + 2 * margin.y}px`;
-      this.margin = margin;
-      this.drawn = null;
-    }
+    canvas.style.width = `${innerWidth + 2 * margin.x}px`;
+    canvas.style.height = `${innerHeight + 2 * margin.y}px`;
+    if (margin.x !== this.margin.x || margin.y !== this.margin.y) this.drawn = null;
+    this.margin = margin;
     this.inset = inset;
     this.over = over;
     this.ratio = ratio;
-    this.carry();
     this.request();
   }
 
@@ -582,14 +665,26 @@ export class Scene {
   finished() {
     const {gl} = this;
     if (!this.waiting) return true;
-    if (!gl) return false;
-    if (gl.clientWaitSync(this.waiting, 0, 0) === gl.TIMEOUT_EXPIRED) {
+    if (!this.active) return false;
+    const status = gl.clientWaitSync(this.waiting, 0, 0), now = performance.now();
+    if (status === gl.WAIT_FAILED) {
+      if (!gl.isContextLost()) {
+        const code = gl.getError();
+        this.stop();
+        this.report('scene.fence', new Error(`clientWaitSync returned WAIT_FAILED (WebGL error ${code}), scene stopped`));
+      }
+      return false;
+    }
+    if (now - this.polledAt > POLL_GAP_MS) this.forgetTiming();
+    this.polledAt = now;
+    if (status === gl.TIMEOUT_EXPIRED) {
       this.looks += 1;
       return false;
     }
     gl.deleteSync(this.waiting);
     this.waiting = null;
-    this.drawTook = performance.now() - this.drawBegan;
+    if (!Number.isFinite(this.drawBegan)) return true;
+    this.drawTook = now - this.drawBegan;
     this.weigh();
     return true;
   }
@@ -616,20 +711,30 @@ export class Scene {
     } else {
       this.lite = true;
       this.resize();
+      this.probeDisplay();
       console.warn(`${wallClock()} scene: draws of the moving table still take over ${SLOW_DRAW_MS} ms at the lowest render scale, the table is drawn with fewer lights and at a slower rhythm`);
     }
   }
 
   /* the end of a draw is looked for on every frame, a table at rest would note the time only with the next movement */
   watch() {
-    requestAnimationFrame(() => {
-      if (!this.finished()) this.watch();
+    if (this.watchFrame) return;
+    this.watchFrame = requestAnimationFrame(() => {
+      this.watchFrame = 0;
+      if (this.active && !this.finished() && this.waiting) this.watch();
     });
   }
 
   request() {
+    if (!this.active) return;
     this.carry();
-    if (!this.frame) this.frame = requestAnimationFrame(now => this.own(now));
+    // what asks for the table while a picture is drawn in bands gets the next picture, see band
+    if (this.pass) this.pass.asked = true;
+    this.later();
+  }
+
+  later() {
+    if (this.active && !this.frame) this.frame = requestAnimationFrame(now => this.own(now));
   }
 
   /* A frame the table asked for itself, to fade a light or let the grains die out
@@ -688,7 +793,7 @@ export class Scene {
   /* the words go into rows of one texture, drawn again only when a word changed */
   paintNames() {
     const {gl} = this, words = this.names.map(name => name.text).join('\n');
-    if (!gl || !this.nameTexture || words === this.namesPainted) return;
+    if (!this.active || !this.nameTexture || words === this.namesPainted) return;
     this.namesPainted = words;
     const canvas = document.createElement('canvas');
     canvas.width = NAME_WIDE;
@@ -734,13 +839,18 @@ export class Scene {
   }
 
   flash(rect, tint) {
+    if (!this.active) return;
     this.flashes.push({at: performance.now(), ...rect, tint});
     this.request();
   }
 
   draw(now) {
     this.frame = 0;
-    if (!this.gl) return;
+    if (!this.active) return;
+    if (this.pass) {
+      this.band();
+      return;
+    }
     const moving = this.camera.inMotion;
     if (!this.mayDraw()) {
       this.request();
@@ -791,26 +901,109 @@ export class Scene {
     gl.uniform1i(uniforms.seamsY, this.seams.y.length);
     if (this.seams.x.length) gl.uniform1fv(uniforms.seamX, this.seams.x);
     if (this.seams.y.length) gl.uniform1fv(uniforms.seamY, this.seams.y);
+    const picture = {cam, view: this.view(), whole, clock, moving, again: warming || motion > 0 || turning};
+    // without a GPU the picture is drawn band by band over the next frames, see band
+    if (this.software) {
+      this.pass = {picture, row: 0, asked: false};
+      this.band();
+      return;
+    }
     if (!whole) {
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(this.inset.x, this.inset.y, wide - 2 * this.inset.x, tall - 2 * this.inset.y);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (!whole) gl.disable(gl.SCISSOR_TEST);
-    if (moving && this.drawnWhole) this.drawEvery = clock - this.drawBegan;
-    this.drawn = cam;
-    this.stood = this.view();
-    this.drawnWhole = whole;
-    this.eyed = eye;
-    this.drawBegan = clock;
+    this.fence(clock);
+    this.done(picture);
+  }
+
+  /* Without a GPU the processor draws the table and the page gets no frame until it is done, a whole draw takes a fifth of a second and more
+     So the picture is drawn into a texture a band in a frame while the browser carries the last one, and goes to the canvas in one copy
+     A band takes about BAND_MS, its rows follow the time the bands before it took */
+  band() {
+    const {gl, pass} = this;
+    if (!gl || !pass) return;
+    if (!this.finished()) {
+      this.later();
+      return;
+    }
+    this.timeBand();
+    const {width: wide, height: tall} = this.canvas, sheet = this.sheetOf(wide, tall);
+    const rows = Math.min(tall - pass.row, Math.max(Math.ceil(tall / BAND_MOST_FRAMES), Math.floor(BAND_MS / this.rowMs)));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sheet.frame);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, pass.row, wide, rows);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
+    this.bandRows = rows;
+    pass.row += rows;
+    const last = pass.row >= tall;
+    if (last) {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, wide, tall, 0, 0, wide, tall, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.fence(performance.now());
+    if (!last) {
+      this.later();
+      return;
+    }
+    this.pass = null;
+    this.done(pass.picture);
+    if (pass.asked) this.request();
+  }
+
+  /* the texture the bands of a picture gather in, as large as the canvas */
+  sheetOf(wide, tall) {
+    const {gl, sheet} = this;
+    if (sheet && sheet.wide === wide && sheet.tall === tall) return sheet;
+    if (sheet) {
+      gl.deleteFramebuffer(sheet.frame);
+      gl.deleteTexture(sheet.texture);
+    }
+    const texture = gl.createTexture(), frame = gl.createFramebuffer();
+    // a unit the shader does not read, units 0 and 1 hold the scratches and the names
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, wide, tall);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    this.sheet = {frame, texture, wide, tall};
+    return this.sheet;
+  }
+
+  /* the time of a row of a band, the end of a band is looked for once a frame, so on a fast machine it comes out longer than it was */
+  timeBand() {
+    if (!this.bandRows || !(this.drawTook > 0)) return;
+    const row = this.drawTook / this.bandRows;
+    this.rowMs = this.rowMs === Infinity ? row : this.rowMs * 0.7 + row * 0.3;
+    this.bandRows = 0;
+  }
+
+  /* the end of a draw or of a band is looked for from now on, see finished */
+  fence(began) {
+    const {gl} = this;
+    this.drawBegan = began;
+    this.polledAt = began;
     this.looks = 0;
     if (this.waiting) gl.deleteSync(this.waiting);
     this.waiting = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     this.watch();
+  }
+
+  /* a picture is on the canvas, from now on the browser carries it along with the camera */
+  done({cam, view, whole, clock, moving, again}) {
+    if (moving && this.drawnWhole) this.drawEvery = clock - this.pictureAt;
+    this.pictureAt = clock;
+    this.drawn = cam;
+    this.stood = view;
+    this.drawnWhole = whole;
     this.carry();
     this.onDrawn(this.view());
-    if (warming || motion > 0 || turning) this.request();
+    if (again) this.request();
   }
 
   /* Lite on a machine that cannot keep up gets fewer pixels and gets them back when it can, see pace.js
@@ -821,7 +1014,6 @@ export class Scene {
     this.lastKept = performance.now();
     const asked = this.pace.frame(gap, {
       busy: this.lastKept - this.lastBusy < BUSY_MS,
-      lite: this.lite,
       atFloor: this.ratio <= LOWEST_RATIO,
       atTop: this.software || this.ratio >= highest,
       mayLeaveLite: !this.liteByDevice,
@@ -831,20 +1023,14 @@ export class Scene {
       this.share = Math.max(LOWEST_RATIO, this.ratio * this.pace.step) / highest;
       this.resize();
       console.warn(`${wallClock()} scene: frames take too long, render scale lowered to ${this.ratio.toFixed(2)}`);
-    } else if (asked === 'lite') {
-      // fewer pixels were not enough, so the table is drawn as on a phone, with fewer lights and less often than the frames come
-      this.rising = null;
-      this.lite = true;
-      this.resize();
-      console.warn(`${wallClock()} scene: frames still take too long at the lowest render scale, the table is drawn with fewer lights, less often than the frames come, and the browser carries its picture in between`);
     } else if (asked && !this.rising) {
       this.rising = asked;
       this.riseAtRest();
     }
   }
 
-  /* Ритм екрана міряють порожні кадри, поки стіл не малює і довгих задач немає, бо кадр малювання на повільній машині довший за ритм
-     Міряння, перерване малюванням, довгою задачею чи схованою сторінкою, починається знову на наступному спокої */
+  /* The rhythm of the display is measured by empty frames while nothing is drawn and no long task runs, a frame with a draw is longer on a slow machine
+     A draw, a long task or a hidden page breaks the measuring off, it starts over at the next rest */
   probeDisplay(wait = REST_MS) {
     clearTimeout(this.probeTimer);
     this.probeTimer = setTimeout(() => {
@@ -868,7 +1054,7 @@ export class Scene {
           return;
         }
         this.measured(times.slice(1).map((t, i) => t - times[i]));
-        this.probeDisplay(PROBE_EVERY_MS);
+        if (this.lite) this.probeDisplay(PROBE_EVERY_MS);
       };
       this.probeFrame = requestAnimationFrame(tick);
     }, wait);
@@ -878,8 +1064,8 @@ export class Scene {
     const before = this.pace.scale;
     if (!this.pace.display(gaps)) return;
     console.info(`${wallClock()} scene: the display gives a frame every ${this.pace.period.toFixed(1)} ms, slow and fast frames are counted against it`);
-    // чіткість, знижена за межами частішого екрана, вертається одразу, повільна машина знизить її знову за новими межами
-    if (this.pace.scale <= before || this.software || (this.share >= 1 && (!this.lite || this.liteByDevice))) return;
+    // a sharpness lowered by the limits of a faster display comes back at once, a slow machine lowers it again by the new ones
+    if (!this.lite || this.pace.scale <= before || this.software || (this.share >= 1 && this.liteByDevice)) return;
     this.rising = null;
     this.share = 1;
     if (!this.liteByDevice) this.lite = false;
